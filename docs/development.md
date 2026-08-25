@@ -28,7 +28,7 @@ source venv/bin/activate  # Windows: venv\Scripts\activate
 
 # 3. Install Python dependencies and run
 pip install -r install/requirements-dev.txt
-bash install/update_vendors.sh
+bash install/update_vendors.sh # if using VS Code on Windows change Line sequence (bottom left) from CRLF to LF
 python src/inkypi.py --dev
 ```
 
