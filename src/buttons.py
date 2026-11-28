@@ -4,17 +4,21 @@ The four buttons on the back of the Inky Impression (A-D, top to bottom) cycle
 through the active playlist:
 
     A  next plugin in the playlist
-    B  previous plugin
+    B  reframe the NASA picture on screen (cycles auto -> top -> centre ->
+       bottom for that picture; does nothing when another plugin is showing)
     C  refresh the current plugin (fetches new data)
     D  random NASA Astronomy Picture of the Day from the past year
 
 Behaviour can be changed in device.json (restart InkyPi afterwards):
 
     "buttons_enabled": true,                 # default: on when display_type is "inky"
-    "button_actions": {"A": "next", "B": "previous", "C": "refresh", "D": "apod_random"},
+    "button_actions": {"A": "next", "B": "apod_reframe", "C": "refresh", "D": "apod_random"},
     "button_pins":    {"A": 5, "B": 6, "C": 16, "D": 24}
+    "button_hold_actions": {}                # optional: what holding a button 2 s does
 
-Available actions: "next", "previous", "refresh", "first", "apod_random", "none".
+Available actions: "next", "previous", "refresh", "first", "apod_random",
+"apod_reframe", "none". "apod_reframe" only acts while the nasa_apod plugin is
+on screen (as a hold action it falls back to the button's press action).
 "apod_random" shows the nasa_apod plugin with a random picture from the past
 year (it uses that plugin's settings from your playlist, if it is in one).
 The buttons pull the pin to ground when pressed (active low). Pins follow
@@ -34,10 +38,12 @@ from refresh_task import ManualRefresh, PlaylistRefresh
 logger = logging.getLogger(__name__)
 
 DEFAULT_PINS = {"A": 5, "B": 6, "C": 16, "D": 24}
-DEFAULT_ACTIONS = {"A": "next", "B": "previous", "C": "refresh", "D": "apod_random"}
-ACTIONS = ("next", "previous", "refresh", "first", "apod_random", "none")
+DEFAULT_ACTIONS = {"A": "next", "B": "apod_reframe", "C": "refresh", "D": "apod_random"}
+DEFAULT_HOLD_ACTIONS = {}
+ACTIONS = ("next", "previous", "refresh", "first", "apod_random", "apod_reframe", "none")
 APOD_PLUGIN_ID = "nasa_apod"
 DEBOUNCE_S = 0.3
+HOLD_S = 2.0
 
 
 class ButtonHandler:
@@ -54,8 +60,13 @@ class ButtonHandler:
                 logger.warning(f"Unknown action '{action}' for button {name}; ignoring that button.")
                 actions[name] = "none"
 
+        holds = dict(DEFAULT_HOLD_ACTIONS)
+        holds.update({k.upper(): str(v).lower() for k, v in (device_config.get_config("button_hold_actions", default=None) or {}).items()})
+        holds = {k: v for k, v in holds.items() if v in ACTIONS and v != "none"}
+
         self.pins = {name: pin for name, pin in pins.items() if actions.get(name, "none") != "none"}
         self.actions = actions
+        self.hold_actions = holds
         self.busy = threading.Lock()
         self.last_press = 0.0
         self.thread = None
@@ -88,7 +99,7 @@ class ButtonHandler:
         # gpiodevice, both installed with the inky library).
         import gpiod
         import gpiodevice
-        from gpiod.line import Bias, Direction, Edge
+        from gpiod.line import Bias, Direction, Edge, Value
 
         chip = gpiodevice.find_chip_by_platform()
         settings = gpiod.LineSettings(direction=Direction.INPUT, bias=Bias.PULL_UP,
@@ -110,7 +121,9 @@ class ButtonHandler:
             for event in request.read_edge_events():
                 name = offsets.get(event.line_offset)
                 if name:
-                    self._pressed(name)
+                    held = name in self.hold_actions and self._held(
+                        lambda: request.get_value(event.line_offset) == Value.INACTIVE)
+                    self._pressed(name, held)
             # drop presses that queued up while the display was refreshing
             while request.wait_edge_events(timedelta(0)):
                 request.read_edge_events()
@@ -121,16 +134,32 @@ class ButtonHandler:
         self._gz_buttons = []
         for name, pin in self.pins.items():
             b = Button(pin, pull_up=True, bounce_time=0.05)
-            b.when_pressed = (lambda n=name: threading.Thread(target=self._pressed, args=(n,), daemon=True).start())
+            b.when_pressed = (lambda n=name, btn=b: threading.Thread(
+                target=lambda: self._pressed(n, n in self.hold_actions and self._held(lambda: btn.is_pressed)),
+                daemon=True).start())
             self._gz_buttons.append(b)
         logger.info(f"Buttons ready (gpiozero): {self._describe()}")
         threading.Event().wait()  # keep the thread (and buttons) alive
 
     def _describe(self):
-        return ", ".join(f"{n}=GPIO{p}:{self.actions[n]}" for n, p in sorted(self.pins.items()))
+        return ", ".join(f"{n}=GPIO{p}:{self.actions[n]}" + (f" (hold: {self.hold_actions[n]})" if n in self.hold_actions else "")
+                         for n, p in sorted(self.pins.items()))
+
+    @staticmethod
+    def _held(is_down):
+        """True if the button stays down for HOLD_S (checked until release)."""
+        end = time.monotonic() + HOLD_S
+        while time.monotonic() < end:
+            try:
+                if not is_down():
+                    return False
+            except Exception:
+                return False
+            time.sleep(0.05)
+        return True
 
     # -- actions ---------------------------------------------------------------
-    def _pressed(self, name):
+    def _pressed(self, name, held=False):
         now = time.monotonic()
         if now - self.last_press < DEBOUNCE_S:
             return
@@ -140,7 +169,15 @@ class ButtonHandler:
             return
         try:
             action = self.actions.get(name, "none")
-            logger.info(f"Button {name} pressed -> {action}")
+            if held and name in self.hold_actions:
+                hold = self.hold_actions[name]
+                if hold != "apod_reframe" or self._apod_on_screen():
+                    action = hold
+                    logger.info(f"Button {name} held -> {action}")
+                else:
+                    logger.info(f"Button {name} held, but the NASA picture isn't on screen -> {action}")
+            else:
+                logger.info(f"Button {name} pressed -> {action}")
             self._do(action)
         except Exception:
             logger.exception(f"Button {name} action failed")
@@ -150,6 +187,11 @@ class ButtonHandler:
     def _do(self, action):
         if action == "apod_random":
             return self._apod_random()
+        if action == "apod_reframe":
+            if not self._apod_on_screen():
+                logger.info("Reframe skipped: the NASA picture isn't on screen.")
+                return
+            return self._apod_random(reframe=True)
         playlist_manager = self.device_config.get_playlist_manager()
         now = self.refresh_task._get_current_datetime()
 
@@ -182,8 +224,15 @@ class ButtonHandler:
         self.refresh_task.manual_update(PlaylistRefresh(playlist, plugin_instance, force=force))
 
 
-    def _apod_random(self):
-        """Show the APOD plugin with a random picture from the past year."""
+    def _apod_on_screen(self):
+        try:
+            return getattr(self.device_config.get_refresh_info(), "plugin_id", None) == APOD_PLUGIN_ID
+        except Exception:
+            return False
+
+    def _apod_random(self, reframe=False):
+        """Show the APOD plugin with a random picture from the past year, or
+        (reframe=True) redraw the picture on screen at its next crop position."""
         playlist_manager = self.device_config.get_playlist_manager()
         now = self.refresh_task._get_current_datetime()
         settings = {}
@@ -204,8 +253,12 @@ class ButtonHandler:
         if not self.device_config.get_plugin(APOD_PLUGIN_ID):
             logger.warning(f"Button D: plugin '{APOD_PLUGIN_ID}' is not installed.")
             return
-        settings["random_last_year"] = "true"
-        logger.info("Showing a random APOD from the past year")
+        if reframe:
+            settings["reframe"] = "true"
+            logger.info("Reframing the APOD on screen")
+        else:
+            settings["random_last_year"] = "true"
+            logger.info("Showing a random APOD from the past year")
         self.refresh_task.manual_update(ManualRefresh(APOD_PLUGIN_ID, settings))
 
 
