@@ -54,6 +54,11 @@
       <input type="checkbox" id="displayPreviousDays" name="displayPreviousDays" value="true" checked onclick="this.value=this.checked ? 'true' : 'false';">
       <span>Previous Days</span>
     </div>
+
+    <div class="form-group" data-visible-modes="listMonth">
+      <input type="checkbox" id="listNextMonth" name="listNextMonth" value="true" checked onclick="this.value=this.checked ? 'true' : 'false';">
+      <span>Continue into next month</span>
+    </div>
 </div>
 
 <div class="form-group">
@@ -194,6 +199,10 @@
 
             document.getElementById('displayPreviousDays').checked = pluginSettings.displayPreviousDays;
             document.getElementById('displayPreviousDays').value = pluginSettings.displayPreviousDays;
+
+            // off for lists saved before the option existed (calendar month only)
+            document.getElementById('listNextMonth').checked = pluginSettings.listNextMonth === 'true';
+            document.getElementById('listNextMonth').value = pluginSettings.listNextMonth === 'true' ? 'true' : 'false';
 
             document.getElementById('weekStartDay').value = pluginSettings.weekStartDay;
 
