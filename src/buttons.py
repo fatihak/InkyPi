@@ -236,6 +236,7 @@ class ButtonHandler:
         playlist_manager = self.device_config.get_playlist_manager()
         now = self.refresh_task._get_current_datetime()
         settings = {}
+        apod_playlist = apod_inst = None
         with self.refresh_task.condition:
             active = playlist_manager.determine_active_playlist(now)
             playlists = ([active] if active else []) + [p for p in playlist_manager.playlists if p is not active]
@@ -243,6 +244,7 @@ class ButtonHandler:
                 for i, inst in enumerate(playlist.plugins or []):
                     if inst.plugin_id == APOD_PLUGIN_ID:
                         settings = dict(inst.settings or {})
+                        apod_playlist, apod_inst = playlist, inst
                         if playlist is active:
                             # continue the playlist from here on the next A/B press
                             playlist.current_plugin_index = i
@@ -256,10 +258,44 @@ class ButtonHandler:
         if reframe:
             settings["reframe"] = "true"
             logger.info("Reframing the APOD on screen")
+            # also store it as the playlist's saved APOD image, so cycling back
+            # to the APOD shows the reframed version, not the old crop
+            action = SavedManualRefresh(APOD_PLUGIN_ID, settings, apod_playlist, apod_inst)
         else:
             settings["random_last_year"] = "true"
             logger.info("Showing a random APOD from the past year")
-        self.refresh_task.manual_update(ManualRefresh(APOD_PLUGIN_ID, settings))
+            action = ManualRefresh(APOD_PLUGIN_ID, settings)
+        self.refresh_task.manual_update(action)
+
+
+class SavedManualRefresh(ManualRefresh):
+    """A manual refresh whose image also replaces the playlist instance's
+    saved image. InkyPi reuses that saved image when it cycles back to the
+    plugin before its next scheduled refresh. The instance's refresh time is
+    left alone, so scheduled downloads still happen on time."""
+
+    def __init__(self, plugin_id, plugin_settings, playlist=None, plugin_instance=None):
+        super().__init__(plugin_id, plugin_settings)
+        self.playlist = playlist
+        self.plugin_instance = plugin_instance
+
+    def execute(self, plugin, device_config, current_dt):
+        image = super().execute(plugin, device_config, current_dt)
+        if self.plugin_instance is not None and image is not None:
+            try:
+                path = os.path.join(device_config.plugin_image_dir, self.plugin_instance.get_image_path())
+                image.save(path)
+                logger.info(f"Saved the reframed picture for playlist item '{self.plugin_instance.name}'")
+            except Exception as e:
+                logger.warning(f"Could not save the reframed picture for the playlist: {e}")
+        return image
+
+    def get_refresh_info(self):
+        info = super().get_refresh_info()
+        if self.plugin_instance is not None:
+            info.update({"playlist": getattr(self.playlist, "name", None),
+                         "plugin_instance": self.plugin_instance.name})
+        return info
 
 
 def start_buttons(device_config, refresh_task):
