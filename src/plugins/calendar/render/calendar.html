@@ -51,6 +51,9 @@
             fixedWeekCount: false,
             {% if view == 'timeGrid' %}duration: {days : 7 },{% endif %}
             {% if view == 'dayGrid' %}duration: {weeks : "{{ plugin_settings.displayWeeks or 4}}" },{% endif %}
+            {% if list_range %}visibleRange: {{ list_range | tojson }},
+            listDayFormat: {day: 'numeric', month: 'long', year: 'numeric'},
+            listDaySideFormat: {weekday: 'long'},{% endif %}
             headerToolbar: {
                 left: '',
                 center: "{{ 'title' if plugin_settings.displayTitle == 'true' else '' }}",
@@ -59,6 +62,26 @@
             slotDuration: "01:00:00"
         });
         calendar.render();
+        {% if list_range %}
+        // the list runs from today into the next month: the title names the months
+        // whose days are actually visible on the screen
+        const scroller = calendarEl.querySelector('.fc-scroller');
+        const bottom = scroller ? scroller.getBoundingClientRect().bottom : Infinity;
+        const days = [...calendarEl.querySelectorAll('.fc-list-day[data-date]')]
+            .filter(row => row.getBoundingClientRect().top < bottom)
+            .map(row => row.dataset.date);
+        const title = calendarEl.querySelector('.fc-toolbar-title');
+        if (title) {
+            const shown = days.length ? days : ['{{ list_range.start }}'];
+            const month = date => new Date(date.slice(0, 7) + '-15T12:00:00Z');
+            const locale = "{{ plugin_settings.language or 'en' }}";
+            const first = month(shown[0]), last = month(shown[shown.length - 1]);
+            const fmt = (date, withYear) => date.toLocaleDateString(locale,
+                withYear ? {month: 'long', year: 'numeric', timeZone: 'UTC'} : {month: 'long', timeZone: 'UTC'});
+            title.textContent = first.getTime() === last.getTime() ? fmt(first, true)
+                : fmt(first, first.getUTCFullYear() !== last.getUTCFullYear()) + ' – ' + fmt(last, true);
+        }
+        {% endif %}
     });
 </script>
 
