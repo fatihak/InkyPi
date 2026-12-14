@@ -1,0 +1,124 @@
+{% extends "plugin.html" %}
+
+{% block content %}
+<div class="wc-board">
+  <!-- LEFT COLUMN: Current Weather (Upper) + Today's Stats (Lower) -->
+  <section class="wc-col wc-col-left">
+    <div class="wc-upper-left">
+      <div class="wc-location-header">
+        <span class="wc-location-title">{{ title }}</span>
+        <span class="wc-sep">·</span>
+        <span>{{ short_date }}</span>
+        <span class="wc-sep">·</span>
+        <span>{{ current_hour_label }}</span>
+      </div>
+
+      <div class="wc-current-hero">
+        <img class="wc-current-icon" src="{{ current_icon }}" alt="{{ condition_label }}">
+        <div class="wc-current-temp">
+          <span class="wc-temp-num">{{ current_temperature }}{{ degree_symbol }}</span><span class="wc-temp-unit">{{ unit_letter }}</span>
+        </div>
+        <div class="wc-condition">{{ condition_label }}</div>
+      </div>
+    </div>
+
+    <div class="wc-h-divider"></div>
+
+    <div class="wc-lower-left">
+      <div class="wc-stat-cell">
+        <svg class="wc-stat-icon" viewBox="0 0 28 28" aria-hidden="true">
+          <g stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-width="2.8">
+            <line x1="9" y1="24" x2="9" y2="5" stroke="#E85D4A"/>
+            <path d="M 4.5 9.5 L 9 4.5 L 13.5 9.5" stroke="#E85D4A"/>
+            <line x1="19" y1="4" x2="19" y2="23" stroke="#4BA3E3"/>
+            <path d="M 14.5 18.5 L 19 23.5 L 23.5 18.5" stroke="#4BA3E3"/>
+          </g>
+        </svg>
+        <div class="wc-stat-val">{{ today_high }}{{ degree_symbol }} / {{ today_low }}{{ degree_symbol }}</div>
+        <div class="wc-stat-label">High/Low</div>
+      </div>
+
+      <div class="wc-stat-cell">
+        <svg class="wc-stat-icon" viewBox="0 0 28 28" aria-hidden="true">
+          <path d="M 14 2.5 C 16 7.5 22.5 13 22.5 17.8 A 8.5 8.2 0 1 1 5.5 17.8 C 5.5 13 12 7.5 14 2.5 Z" fill="#3B94E8"/>
+        </svg>
+        <div class="wc-stat-val">{{ current_humidity }}%</div>
+        <div class="wc-stat-label">Humidity</div>
+      </div>
+
+      <div class="wc-stat-cell">
+        <svg class="wc-stat-icon" viewBox="0 0 28 28" aria-hidden="true">
+          <path d="M 8.5 17.5 H 20.5 C 23.2 17.5 25.2 15.6 25.2 13.1 C 25.2 10.9 23.5 9.1 21.3 8.8 C 20.5 5.4 17.5 3.0 13.9 3.0 C 10.1 3.0 7.0 5.8 6.4 9.4 C 4.2 9.9 2.6 11.7 2.6 14.0 C 2.6 16.0 4.2 17.5 6.4 17.5 Z" fill="#5BB8EC"/>
+          <line x1="9.5" y1="20.2" x2="8.0" y2="24.2" stroke="#3B94E8" stroke-width="2.2" stroke-linecap="round"/>
+          <line x1="14.5" y1="20.2" x2="13.0" y2="24.8" stroke="#3B94E8" stroke-width="2.2" stroke-linecap="round"/>
+          <line x1="19.5" y1="20.2" x2="18.0" y2="24.2" stroke="#3B94E8" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        <div class="wc-stat-val">{{ today_rain_chance }}%</div>
+        <div class="wc-stat-label">Rain Chance</div>
+      </div>
+
+      <div class="wc-stat-cell">
+        <svg class="wc-stat-icon" viewBox="0 0 28 28" aria-hidden="true">
+          <g stroke="#F5A623" stroke-width="2.3" stroke-linecap="round">
+            <line x1="14" y1="2.5" x2="14" y2="5.5"/>
+            <line x1="14" y1="22.5" x2="14" y2="25.5"/>
+            <line x1="2.5" y1="14" x2="5.5" y2="14"/>
+            <line x1="22.5" y1="14" x2="25.5" y2="14"/>
+            <line x1="5.9" y1="5.9" x2="8.0" y2="8.0"/>
+            <line x1="20.0" y1="20.0" x2="22.1" y2="22.1"/>
+            <line x1="22.1" y1="5.9" x2="20.0" y2="8.0"/>
+            <line x1="8.0" y1="20.0" x2="5.9" y2="22.1"/>
+          </g>
+          <circle cx="14" cy="14" r="5.6" fill="#F5A623"/>
+        </svg>
+        <div class="wc-stat-val">{{ today_uvi }}</div>
+        <div class="wc-stat-label">UV Index</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MIDDLE COLUMN: 12-Hour Vertical Forecast (currentHour + 1 .. +12) -->
+  <section class="wc-col wc-col-middle">
+    <div class="wc-col-heading">HOURLY FORECAST</div>
+    <div class="wc-hourly-list">
+      {% for hour in hourly_forecast %}
+      <div class="wc-hourly-row">
+        <span class="wc-hour-label">{{ hour.time_label }}</span>
+        <div class="wc-bar-group">
+          <span class="wc-temp-line" style="width: {{ hour.bar_width_pct }}%; background-color: {{ hour.bar_color }};"></span>
+          <span class="wc-hour-temp">{{ hour.temperature }}{{ degree_symbol }}</span>
+        </div>
+        <span class="wc-rain-pill">
+          <svg class="wc-drop-sm" viewBox="0 0 14 18" aria-hidden="true">
+            <path d="M 7 1 C 8.3 4.8 12.5 8.5 12.5 11.7 A 5.5 5.3 0 1 1 1.5 11.7 C 1.5 8.5 5.7 4.8 7 1 Z" fill="#3B94E8"/>
+          </svg>
+          <span class="wc-rain-val">{{ hour.precip_prob }}%</span>
+        </span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- RIGHT COLUMN: 6-Day Vertical Forecast -->
+  <section class="wc-col wc-col-right">
+    <div class="wc-col-heading">DAILY FORECAST</div>
+    <div class="wc-daily-list">
+      {% for day in daily_forecast %}
+      <div class="wc-daily-row">
+        <span class="wc-day-name">{{ day.day }}</span>
+        <img class="wc-day-icon" src="{{ day.icon }}" alt="{{ day.day }} weather">
+        <span class="wc-day-rain">
+          <svg class="wc-drop-md" viewBox="0 0 14 18" aria-hidden="true">
+            <path d="M 7 1 C 8.3 4.8 12.5 8.5 12.5 11.7 A 5.5 5.3 0 1 1 1.5 11.7 C 1.5 8.5 5.7 4.8 7 1 Z" fill="#3B94E8"/>
+          </svg>
+          <span>{{ day.precip_prob }}%</span>
+        </span>
+        <span class="wc-day-temps">
+          <span class="wc-day-high">{{ day.high }}{{ degree_symbol }}</span><span class="wc-day-slash">&nbsp;/&nbsp;</span><span class="wc-day-low">{{ day.low }}{{ degree_symbol }}</span>
+        </span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

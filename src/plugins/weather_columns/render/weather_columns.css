@@ -1,0 +1,323 @@
+/* Weather Columns — 3-Column Landscape E-Ink Layout */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+.wc-board {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  font-family: "Jost", sans-serif;
+  overflow: hidden;
+}
+
+.wc-col {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wc-col-left {
+  width: 31.5%;
+  padding-right: 1.8vw;
+  border-right: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.wc-col-middle {
+  width: 34.5%;
+  padding: 0 1.8vw;
+  border-right: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.wc-col-right {
+  width: 34%;
+  padding-left: 1.8vw;
+}
+
+/* Column Headings */
+.wc-col-heading {
+  font-size: min(2.8dvh, 1.65vw);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: center;
+  opacity: 0.65;
+  padding-bottom: 1.8dvh;
+  flex-shrink: 0;
+}
+
+/* Upper Left: Location · Date · Hour + Hero Current Weather */
+.wc-upper-left {
+  flex: 57.5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 0;
+  padding-bottom: 1.6dvh;
+}
+
+.wc-location-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45vw;
+  width: 100%;
+  font-size: min(3dvh, 1.75vw);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.wc-location-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 48%;
+}
+
+.wc-sep {
+  opacity: 0.65;
+}
+
+.wc-current-hero {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  gap: 0.6dvh;
+}
+
+.wc-current-icon {
+  width: min(19dvh, 11.5vw);
+  height: min(19dvh, 11.5vw);
+  object-fit: contain;
+}
+
+.wc-current-temp {
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.wc-temp-num {
+  font-size: min(12dvh, 7.2vw);
+  font-weight: 700;
+}
+
+.wc-temp-unit {
+  font-size: min(10.5dvh, 6.2vw);
+  font-weight: 400;
+}
+
+.wc-condition {
+  font-size: min(3.7dvh, 2.2vw);
+  font-weight: 400;
+  opacity: 0.9;
+  text-align: center;
+}
+
+.wc-h-divider {
+  width: 94%;
+  height: 1px;
+  background-color: currentColor;
+  opacity: 0.22;
+  margin: 0 auto;
+  flex-shrink: 0;
+}
+
+/* Lower Left: 2x2 Today's Stats Grid */
+.wc-lower-left {
+  flex: 42.5;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  padding-top: 1.4dvh;
+  min-height: 0;
+}
+
+.wc-stat-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35dvh;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wc-stat-icon {
+  width: min(5.2dvh, 3.1vw);
+  height: min(5.2dvh, 3.1vw);
+  flex-shrink: 0;
+}
+
+.wc-stat-val {
+  font-size: min(3.6dvh, 2.1vw);
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.wc-stat-label {
+  font-size: min(2.6dvh, 1.5vw);
+  font-weight: 400;
+  opacity: 0.72;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+/* Middle Column: 12-Hour Vertical Forecast */
+.wc-hourly-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wc-hourly-row {
+  flex: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  min-height: 0;
+}
+
+.wc-hourly-row:last-child {
+  border-bottom: none;
+}
+
+.wc-hour-label {
+  width: 21%;
+  font-size: min(2.9dvh, 1.75vw);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wc-bar-group {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.8vw;
+  min-width: 0;
+  padding-right: 0.4vw;
+}
+
+.wc-temp-line {
+  display: inline-block;
+  height: max(4.5px, 1.15dvh);
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.wc-hour-temp {
+  font-size: min(3dvh, 1.8vw);
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wc-rain-pill {
+  width: 21%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4vw;
+  font-size: min(2.7dvh, 1.6vw);
+  font-weight: 500;
+  opacity: 0.9;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wc-drop-sm {
+  width: min(2.2dvh, 1.3vw);
+  height: min(2.6dvh, 1.55vw);
+  flex-shrink: 0;
+}
+
+.wc-rain-val {
+  min-width: 2.8vw;
+  text-align: right;
+}
+
+/* Right Column: 6-Day Vertical Forecast */
+.wc-daily-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wc-daily-row {
+  flex: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  min-height: 0;
+}
+
+.wc-daily-row:last-child {
+  border-bottom: none;
+}
+
+.wc-day-name {
+  width: 19%;
+  font-size: min(3.7dvh, 2.2vw);
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wc-day-icon {
+  width: min(7.8dvh, 4.7vw);
+  height: min(7.8dvh, 4.7vw);
+  object-fit: contain;
+  margin-right: 1.2vw;
+  flex-shrink: 0;
+}
+
+.wc-day-rain {
+  display: flex;
+  align-items: center;
+  gap: 0.45vw;
+  font-size: min(3dvh, 1.8vw);
+  font-weight: 500;
+  opacity: 0.9;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wc-drop-md {
+  width: min(2.5dvh, 1.45vw);
+  height: min(3dvh, 1.75vw);
+  flex-shrink: 0;
+}
+
+.wc-day-temps {
+  margin-left: auto;
+  font-size: min(3.6dvh, 2.15vw);
+  white-space: nowrap;
+  text-align: right;
+}
+
+.wc-day-high {
+  font-weight: 700;
+}
+
+.wc-day-slash {
+  opacity: 0.45;
+  font-weight: 400;
+}
+
+.wc-day-low {
+  font-weight: 500;
+  opacity: 0.62;
+}

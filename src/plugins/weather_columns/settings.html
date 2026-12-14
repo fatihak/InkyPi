@@ -1,0 +1,246 @@
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+<div class="form-group">
+    <label class="form-label">Location: </label>
+    <div class="form-group">
+        <span>Latitude </span>
+        <input type="text" id="latitude" name="latitude" class="form-input" />
+    </div>
+    <div class="form-group">
+        <span>Longitude </span>
+        <input type="text" id="longitude" name="longitude" class="form-input" />
+    </div>
+    <button type="button" id="openMap" class="action-button compact">Select Location</button>
+</div>
+
+<div class="form-group">
+    <label for="weatherProvider" class="form-label">Weather Provider:</label>
+    <select id="weatherProvider" name="weatherProvider" class="form-input" onchange="updateTitleOptions(this.value)">
+        <option value="OpenMeteo">Open-Meteo</option>
+        <option value="OpenWeatherMap">OpenWeatherMap</option>
+    </select>
+
+    <label for="units" class="form-label">Units:</label>
+    <select id="units" name="units" class="form-input">
+        <option value="imperial">Imperial (°F)</option>
+        <option value="metric">Metric (°C)</option>
+        <option value="standard">Standard (K)</option>
+    </select>
+</div>
+
+<div class="form-group" id="titleOptionWrapper">
+    <label class="form-label">Title:</label>
+
+    <div class="form-group">
+        <input type="radio" id="title-location" name="titleSelection" value="location">
+        <label for="title-location">Location</label>
+
+        <input type="radio" id="title-custom" name="titleSelection" value="custom">
+        <label for="title-custom">Custom</label>
+        <input type="text" id="customTitle" name="customTitle" class="form-input" placeholder="e.g., Perth" />
+    </div>
+</div>
+
+<div class="form-group" id="timeZoneWrapper">
+    <label for="weatherTimeZone" class="form-label">Time Zone:</label>
+    <select id="weatherTimeZone" name="weatherTimeZone" class="form-input">
+        <option value="locationTimeZone">Use Location Time Zone</option>
+        <option value="localTimeZone">Use Local Time Zone</option>
+    </select>
+</div>
+
+<div id="mapModal" class="modal">
+    <div class="modal-content">
+        <span class="close-button" onclick="closeModal('mapModal')">×</span>
+        <h2 id="modalTitle">Select Location</h2>
+        <div class="separator"></div>
+        <div id="map" style="width: 100%; height: 200px; margin: 10px 0px;"></div>
+        <button id="closeMap" class="action-button">Save</button>
+    </div>
+</div>
+
+<script>
+    function hasCoord(value) {
+        return typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value));
+    }
+
+    function parseCoord(value, fallback) {
+        return hasCoord(value) ? Number(value) : fallback;
+    }
+
+    function validateCoordInputs() {
+        const latVal = document.getElementById('latitude').value.trim();
+        const longVal = document.getElementById('longitude').value.trim();
+
+        if (latVal === '' && longVal === '') {
+            return true;
+        }
+
+        if (latVal === '' || longVal === '') {
+            showResponseModal('failure', 'Error! Both latitude and longitude are required.');
+            return false;
+        }
+
+        if (!hasCoord(latVal) || !hasCoord(longVal)) {
+            showResponseModal('failure', 'Error! Latitude and longitude must be valid numbers.');
+            return false;
+        }
+
+        const lat = Number(latVal);
+        const long = Number(longVal);
+        if (lat < -90 || lat > 90) {
+            showResponseModal('failure', 'Error! Latitude must be between -90 and 90.');
+            return false;
+        }
+        if (long < -180 || long > 180) {
+            showResponseModal('failure', 'Error! Longitude must be between -180 and 180.');
+            return false;
+        }
+
+        return true;
+    }
+
+    const weatherColumnsHandleAction = window.handleAction;
+    window.handleAction = async function(action) {
+        if (!validateCoordInputs()) {
+            return;
+        }
+        return weatherColumnsHandleAction(action);
+    };
+
+    const weatherColumnsOpenModal = window.openModal;
+    window.openModal = function(modalId) {
+        if (modalId === 'scheduleModal' && !validateCoordInputs()) {
+            return;
+        }
+        return weatherColumnsOpenModal(modalId);
+    };
+
+    function updateTitleOptions(provider) {
+        const titleLocationRadio = document.getElementById('title-location');
+        const titleLocationLabel = document.querySelector('label[for="title-location"]');
+        const titleCustomRadio = document.getElementById('title-custom');
+        const customTitleInput = document.getElementById('customTitle');
+        const timeZoneWrapper = document.getElementById('timeZoneWrapper');
+        const titleTimeZone = document.getElementById('weatherTimeZone');
+        const apiKeyLabel = document.querySelector('.api-key-label');
+
+        if (provider === 'OpenMeteo') {
+            titleLocationRadio.style.display = 'none';
+            titleLocationLabel.style.display = 'none';
+            titleLocationRadio.disabled = true;
+
+            timeZoneWrapper.style.display = 'none';
+            titleTimeZone.disabled = true;
+
+            titleCustomRadio.checked = true;
+            titleCustomRadio.disabled = false;
+            customTitleInput.disabled = false;
+
+            if (apiKeyLabel) apiKeyLabel.style.display = 'none';
+        } else {
+            titleLocationRadio.style.display = '';
+            titleLocationLabel.style.display = '';
+            titleLocationRadio.disabled = false;
+
+            titleCustomRadio.disabled = false;
+            customTitleInput.disabled = false;
+
+            timeZoneWrapper.style.display = '';
+            titleTimeZone.disabled = false;
+
+            if (apiKeyLabel) apiKeyLabel.style.display = '';
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+        const $latitude = document.querySelector('#latitude');
+        const $longitude = document.querySelector('#longitude');
+        const $openMap = document.querySelector('#openMap');
+        const $closeMap = document.querySelector('#closeMap');
+
+        let latitude = parseCoord($latitude.value, 0);
+        let longitude = parseCoord($longitude.value, 0);
+        let zoom = hasCoord($latitude.value) && hasCoord($longitude.value) ? 4.5 : 2.5;
+        let selectedTitle = 'custom';
+        let weatherProvider = 'OpenMeteo';
+
+        let map, marker;
+        let markerMoved = false;
+        let hadValidCoords = false;
+
+        $openMap.addEventListener('click', () => {
+            if (!validateCoordInputs()) return;
+            const latInput = document.getElementById('latitude').value;
+            const longInput = document.getElementById('longitude').value;
+
+            hadValidCoords = hasCoord(latInput) && hasCoord(longInput);
+            markerMoved = false;
+
+            if (hadValidCoords) {
+                const parsedLat = Number(latInput);
+                const parsedLong = Number(longInput);
+                if (Number.isFinite(parsedLat) && Number.isFinite(parsedLong)) {
+                    latitude = parsedLat;
+                    longitude = parsedLong;
+                }
+            }
+
+            zoom = hadValidCoords ? 4.5 : 2.5;
+
+            openModal('mapModal');
+            setTimeout(() => {
+                if (!map) {
+                    map = L.map('map').setView([latitude, longitude], zoom);
+                    L.tileLayer(OSM_TILE_URL).addTo(map);
+                    marker = L.marker([latitude, longitude], { draggable: true }).addTo(map);
+
+                    map.on('click', event => {
+                        marker.setLatLng(event.latlng);
+                        markerMoved = true;
+                    });
+                    marker.on('dragend', () => {
+                        markerMoved = true;
+                    });
+                } else {
+                    map.invalidateSize();
+                    map.setView([latitude, longitude], zoom);
+                    marker.setLatLng([latitude, longitude]);
+                }
+            }, 100);
+        });
+
+        $closeMap.addEventListener('click', () => {
+            if (markerMoved || hadValidCoords) {
+                const position = marker.getLatLng().wrap();
+                $latitude.value = position.lat;
+                $longitude.value = position.lng;
+            }
+            closeModal('mapModal');
+        });
+
+        if (loadPluginSettings) {
+            document.getElementById('latitude').value = pluginSettings.latitude ?? '';
+            document.getElementById('longitude').value = pluginSettings.longitude ?? '';
+            document.getElementById('units').value = pluginSettings.units || 'metric';
+            document.getElementById('weatherTimeZone').value = pluginSettings.weatherTimeZone || 'locationTimeZone';
+            selectedTitle = pluginSettings.titleSelection || 'custom';
+            weatherProvider = pluginSettings.weatherProvider || 'OpenMeteo';
+            document.getElementById('customTitle').value = pluginSettings.customTitle || '';
+        } else {
+            document.getElementById('units').value = 'metric';
+            document.getElementById('weatherTimeZone').value = 'locationTimeZone';
+        }
+
+        latitude = parseCoord(document.getElementById('latitude').value, 0);
+        longitude = parseCoord(document.getElementById('longitude').value, 0);
+        zoom = hasCoord(document.getElementById('latitude').value) && hasCoord(document.getElementById('longitude').value) ? 4.5 : 2.5;
+
+        document.getElementById('weatherProvider').value = weatherProvider;
+        const radioEl = document.querySelector(`input[name="titleSelection"][value="${selectedTitle}"]`);
+        if (radioEl) radioEl.checked = true;
+        updateTitleOptions(weatherProvider);
+    });
+</script>
