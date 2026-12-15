@@ -378,7 +378,7 @@ class StockTracker(BasePlugin):
         else:
             # Compact two-line cell with a small sparkline on the right.
             spark_x1 = x1 - 8
-            spark_x0 = spark_x1 - 70
+            spark_x0 = spark_x1 - 108
             text_right = spark_x0 - 12   # keep price / % clear of the graph
 
             top_y = y0 + max((y1 - y0 - 44) // 2, 4)
