@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stock Heatmap Settings</title>
+    <script>
+        (function() {
+            const theme = localStorage.getItem('inkypi-theme') ||
+                         (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            if (theme === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+        })();
+    </script>
+    <link rel= "stylesheet" type= "text/css" href= "/static/styles/main.css">
+    <script src="/static/scripts/dark_mode.js"></script>
+    <script src="/static/scripts/response_modal.js"></script>
+    <script src="/static/scripts/refresh_settings_manager.js"></script>
+    <!-- Select2 CSS -->
+    <link href="/static/styles/select2.min.css" rel="stylesheet" />
+    <!-- jQuery -->
+    <script src="/static/scripts/jquery.min.js"></script>
+    <!-- Select2 JS -->
+    <script src="/static/scripts/select2.min.js"></script>
+
+    <script>
+        const pluginSettings = {};
+        const pluginInstanceName ='';
+        const loadPluginSettings = pluginInstanceName != '';
+        const styleSettings = false;
+        const refreshSettings = {};
+
+        let uploadedFiles = {};
+
+        // Initialize refresh settings managers
+        let editRefreshManager = null;
+        
+
+        async function saveRefreshSettings() {
+            if (!editRefreshManager) return;
+
+            await editRefreshManager.submit(async (formData) => {
+                const data = new FormData();
+                data.append("plugin_id", "stock_heatmap");
+                data.append("refresh_settings", JSON.stringify(formData));
+
+                const response = await fetch("/update_plugin_instance/" + pluginInstanceName, {
+                    method: 'PUT',
+                    body: data
+                });
+
+                const result = await response.json();
+                if (response.ok) {
+                    showResponseModal('success', `Success! ${result.message}`);
+                } else {
+                    throw new Error(result.error || 'Failed to update refresh settings');
+                }
+            });
+        }
+
+        async function handleAction(action) {
+            const loadingIndicator = document.getElementById('loadingIndicator');
+            loadingIndicator.style.display = 'block';
+
+            // Gather plugin settings form data
+            const form = document.getElementById('settingsForm');
+            const scheduleForm = document.getElementById('scheduleForm');
+
+            const formData = new FormData(form);
+            let url = '/update_now';
+            let method = 'POST';
+            let clearFormOnSubmit = false;
+
+            // Add uploaded files to the form under its key
+            Object.keys(uploadedFiles).forEach(key => {
+                if (uploadedFiles[key].length > 0) {
+                    uploadedFiles[key].forEach(file => {
+                        formData.append(key, file);
+                    });
+                }
+            });
+
+            if (action == "add_to_playlist"){
+                url = '/add_plugin';
+                const scheduleFormData = new FormData(scheduleForm);
+                const scheduleData = {};
+                for (const [key, value] of scheduleFormData.entries()) {
+                    scheduleData[key] = value;
+                }
+                formData.append("refresh_settings", JSON.stringify(scheduleData));
+                clearFormOnSubmit = true
+            } else if (action == "update_instance") {
+                url = "/update_plugin_instance/" + pluginInstanceName,
+                method = 'PUT'
+            }
+
+            // Send data to the server
+            try {
+                const response = await fetch(url, {method: method, body: formData});
+                const result = await response.json();
+                // Handle the response
+                if (response.ok) {
+                    showResponseModal('success', `Success! ${result.message}`);
+                } else {
+                    showResponseModal('failure', `Error!  ${result.error}`);
+                }
+                closeModal('scheduleModal');
+
+                if (clearFormOnSubmit) {
+                    form.reset()
+                    uploadedFiles = {};
+                    document.querySelectorAll('input[clear-on-submit]').forEach(input => {
+                        input.value = '';
+                        input.dispatchEvent(new Event('change'));
+                    });
+                    document.querySelectorAll('[delete-on-submit]').forEach(div => {
+                        div.remove();
+                    });
+                    if (action == "add_to_playlist"){
+                        scheduleForm.reset()
+                    }
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                alert('An error occurred while processing your request.');
+            } finally {
+                // Hide loading indicator after the action is complete
+                loadingIndicator.style.display = 'none';
+            }
+        }
+
+        function openModal(modal_id) {
+            // Handle refresh settings modal specially with the manager
+            if (modal_id === 'refreshSettingsModal' && editRefreshManager) {
+                editRefreshManager.open({ refreshSettings });
+                return;
+            }
+
+            // Generic modal opening for other modals
+            const modal = document.getElementById(modal_id);
+            if (modal) modal.style.display = 'block';
+        }
+
+        function closeModal(modal_id) {
+            const modal = document.getElementById(modal_id);
+            if (modal) modal.style.display = 'none';
+        }
+
+        // Close modal if the user clicks outside the modal content
+        window.onclick = function (event) {
+            const modal = document.getElementById('scheduleModal');
+            if (event.target === modal) {
+                modal.style.display = 'none';
+            }
+        };
+
+        function toggleCollapsible(button) {
+            const content = button.nextElementSibling;
+            const icon = button.querySelector(".collapsible-icon");
+            button.classList.toggle("active");
+            content.style.display = content.style.display === "block" ? "none" : "block";
+            icon.textContent = content.style.display === "block" ? "▲" : "▼";
+        }
+
+        function selectedFrame(element) {
+            if (!element) return; // Guard clause for null element
+
+            // Remove the selected class from any previously selected option
+            const previousSelection = document.querySelector('.image-option.selected');
+            if (previousSelection) {
+                previousSelection.classList.remove('selected');
+            }
+
+            // Add the selected class to the clicked option
+            element.classList.add('selected');
+
+            // Update the hidden input with the selected frame
+            const selectedFaceName = element.getAttribute('data-face-name');
+            document.getElementById('selected-frame').value = selectedFaceName;
+        }
+
+        function showFileName() {
+            const fileInput = document.getElementById('imageUpload');
+            const fileNameDisplay = document.getElementById('fileName');
+            const fileNameText = document.getElementById('fileNameText');
+            const uploadButtonLabel = document.getElementById('uploadButtonLabel');
+            const removeFileButton = document.getElementById('removeFileButton');
+            const file = fileInput.files[0];
+
+            if (file) {
+                fileNameText.textContent = `${file.name}`;
+                fileNameDisplay.style.display = 'flex';  // Show the file name and remove button
+                uploadButtonLabel.style.display = 'none';  // Hide the upload button label
+            } else {
+                fileNameDisplay.style.display = 'none';  // Hide if no file is selected
+                uploadButtonLabel.style.display = 'block';  // Show the upload button label
+            }
+        }
+
+        function removeFile() {
+            const fileInput = document.getElementById('imageUpload');
+            const fileNameDisplay = document.getElementById('fileName');
+            const uploadButtonLabel = document.getElementById('uploadButtonLabel');
+
+            fileInput.value = '';  // Clear the file input
+            fileNameDisplay.style.display = 'none';  // Hide the file name and remove button
+            uploadButtonLabel.style.display = 'block';  // Show the upload button label
+
+            const hiddenElement = document.getElementById(`hidden-file-name`);
+            if (hiddenElement) {
+                hiddenElement.remove();
+            }
+        }
+
+        // populate form values from plugin settings
+        document.addEventListener('DOMContentLoaded', () => {
+            if (!styleSettings){
+                return;
+            }
+            if (loadPluginSettings) {
+                if (pluginSettings.topMargin) {
+                    document.getElementById('topMargin').value = pluginSettings.topMargin;
+                }
+                if (pluginSettings.bottomMargin) {
+                    document.getElementById('bottomMargin').value = pluginSettings.bottomMargin;
+                }
+                if (pluginSettings.leftMargin) {
+                    document.getElementById('leftMargin').value = pluginSettings.leftMargin;
+                }
+                if (pluginSettings.rightMargin) {
+                    document.getElementById('rightMargin').value = pluginSettings.rightMargin;
+                }
+                // Populate background options (color or image)
+                if (pluginSettings.backgroundOption) {
+                    document.querySelector(`input[name="backgroundOption"][value="${pluginSettings.backgroundOption}"]`).checked = true;
+                }
+
+                // Set background color
+                if (pluginSettings.backgroundColor) {
+                    document.getElementById('backgroundColor').value = pluginSettings.backgroundColor;
+                }
+
+                // Populate text color
+                if (pluginSettings.textColor) {
+                    document.getElementById('textColor').value = pluginSettings.textColor;
+                }
+
+                // Handle background image selection
+                const fileNameDisplay = document.getElementById('fileName');
+                const fileNameText = document.getElementById('fileNameText');
+                const uploadButtonLabel = document.getElementById('uploadButtonLabel');
+
+                if (pluginSettings.backgroundImageFile) {
+                    const filePath = pluginSettings.backgroundImageFile
+                    const fileName = filePath.split('/').pop();
+
+                    // display the file name
+                    fileNameText.textContent = fileName;
+                    fileNameDisplay.style.display = 'flex';
+                    uploadButtonLabel.style.display = 'none';
+
+                    // create a hidden input for the existing file
+                    const hiddenInput = document.createElement("input");
+                    hiddenInput.type = "hidden";
+                    hiddenInput.name = "backgroundImageFile";
+                    hiddenInput.value = filePath;
+                    hiddenInput.id = `hidden-file-name`;
+                    hiddenInput.setAttribute('delete-on-submit', '');
+                    document.getElementById("hiddenFileInput").appendChild(hiddenInput);
+                } else {
+                    fileNameDisplay.style.display = 'none';
+                    uploadButtonLabel.style.display = 'block';
+                }
+
+                let selectedFrameOption = document.querySelector(`.image-option[data-face-name="${pluginSettings.selectedFrame}"]`);
+                selectedFrame(selectedFrameOption);
+            } else {
+                // set default values
+                let selectedFrameOption = document.querySelector('.image-option');
+                selectedFrame(selectedFrameOption);
+            }
+
+            // Setup interactive refresh settings for edit mode (removed - now handled in openModal)
+        });
+    </script>
+</head>
+<body>
+    <div class="frame">
+        <!-- Back Button -->
+        <button onclick="history.back()" class="back-button">← Back</button>
+
+        <!-- Plugin Title and Icon -->
+        <div class="app-header">
+            <div class="header-content">
+                <div class="title-container">
+                    <img src="/images/stock_heatmap/icon.png" alt="Stock Heatmap icon" class="app-icon">
+                    <h1 class="app-title">Stock Heatmap</h1>
+                    <span class="api-key-label" title="Trading 212 (Set STOCK_HEATMAP_SECRET in .env)">Requires API Key</span>
+                </div>
+                
+            </div>
+            <div id="loadingIndicator" class="loading-indicator"></div>
+        </div>
+        <div class="separator"></div>
+
+        <!-- Include plugin settings -->
+        <form id = "settingsForm" class="settings-form" onsubmit="return false;">
+            <div class="settings-container">
+                <!--
+  ===================================================================
+  InkyPi Stock Heatmap Plugin Settings UI
+  ===================================================================
+-->
+
+<div class="plugin-settings">
+    <div style="padding: 15px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-family: sans-serif;">
+
+        <h4 style="margin-top: 0; color: #0f172a;">📊 Trading 212 Portfolio Heatmap</h4>
+        <p style="color: #64748b; font-size: 13px; line-height: 1.5; margin-bottom: 16px;">
+            Draws every open position as a tile sized by its share of your invested value and
+            coloured by its <strong>daily</strong> price change (green up, red down).
+            On the <strong>API&nbsp;Keys</strong> page add <code>STOCK_HEATMAP_SECRET</code>
+            with your Trading 212 credentials as <code>API_KEY:API_SECRET</code>
+            (both parts, joined by a colon &mdash; the current API needs the secret too).
+            A bare single token also works if you have an older key.
+            Make sure <strong>Account</strong> below matches where the key was created.
+            The daily change is measured against prices the plugin records itself on
+            each update, so it is blank on the first run and fills in from the next one.
+        </p>
+
+        
+        
+        
+
+        <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 22px;">
+
+            <div style="display: flex; flex-direction: column; gap: 6px;">
+                <label for="environment" style="font-weight: bold; font-size: 13px; color: #475569;">Account</label>
+                <select id="environment" name="environment"
+                        style="padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                    <option value="live" selected>Live</option>
+                    <option value="demo">Practice (Demo)</option>
+                </select>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 180px;">
+                <label for="title" style="font-weight: bold; font-size: 13px; color: #475569;">Title (optional)</label>
+                <input type="text" id="title" name="title" placeholder="Portfolio Heatmap"
+                       value="Portfolio Heatmap"
+                       style="padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    // Repopulate saved values when editing an existing plugin instance.
+    if (typeof loadPluginSettings !== 'undefined' && loadPluginSettings) {
+        if (pluginSettings['environment']) { document.getElementById('environment').value = pluginSettings['environment']; }
+        if (pluginSettings['title'] !== undefined && pluginSettings['title'] !== null) {
+            document.getElementById('title').value = pluginSettings['title'];
+        }
+    }
+});
+</script>
+
+                <!-- Collapsible Style Settings Section -->
+                
+            </div>
+
+            <!-- Hidden input to pass plugin id -->
+            <input type="hidden" name="plugin_id" value="stock_heatmap">
+
+            <div class="buttons-container">
+                
+                    <button type="button" onclick="handleAction()" class="action-button left">Update Now</button>
+                    <button type="button" onclick="openModal('scheduleModal')" class="action-button right">Add to Playlist</button>
+                
+            </div>
+        </form>
+    </div>
+
+    <!-- Success/Error Modal -->
+    <!-- Reusable Success/Failure Notification Modal -->
+<div id="responseModal" class="response-modal success-failure-modal">
+    <div id="modalContent" class="response-modal-content">
+        <span class="close-button" onclick="closeResponseModal()">×</span>
+        <p id="modalMessage"></p>
+    </div>
+</div>
+
+    <!-- Refresh Settings Modal (for editing existing instances) -->
+    
+
+    <!-- Schedule Configuration Modal -->
+    <div id="scheduleModal" class="modal">
+        <div class="modal-content">
+            <span class="close-button" onclick="closeModal('scheduleModal')">×</span>
+            <h2>Add to Playlist</h2>
+            <div class="separator"></div>
+            <form id="scheduleForm" class="settings-form">
+                <div class="form-group">
+                    <label for="playlist" class="form-label">Playlist:</label>
+                    <select id="playlist" name="playlist" class="form-input">
+                        
+                        <option value="Default">Default</option>
+                        
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="instance" class="form-label">Instance Name:</label>
+                    <input type="text" id="instance" name="instance_name" placeholder="Type something..." required class="form-input">
+                </div>
+
+                
+                <!-- Refresh Settings Form - Reusable Component -->
+<div class="form-group">
+    <label>Refresh</label>
+    <span title="Determines how often the data and image should be refreshed.">ⓘ</span>
+</div>
+<div class="form-group nowrap" id="add-group-interval">
+  <input type="radio" name="refreshType" id="add-refresh-interval" value="interval" checked>
+  <label for="add-refresh-interval">Every</label>
+  <input type="number" id="add-interval" name="interval" class="form-input" required min="1" placeholder="Enter a number">
+  <select id="add-unit" name="unit" class="form-input" required>
+    <option value="minute">Minute</option>
+    <option value="hour">Hour</option>
+    <option value="day">Day</option>
+  </select>
+</div>
+
+<div class="form-group nowrap" id="add-group-scheduled">
+  <input type="radio" name="refreshType" id="add-refresh-scheduled" value="scheduled">
+  <label for="add-refresh-scheduled">Daily at</label>
+  <input id="add-scheduled" class="time-input" type="time" name="refreshTime" step="900">
+</div>
+
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    // Interval group
+    const groupInterval = document.getElementById('add-group-interval');
+    const radioInterval = document.getElementById('add-refresh-interval');
+    const inputInterval = document.getElementById('add-interval');
+
+    // Scheduled group
+    const groupScheduled = document.getElementById('add-group-scheduled');
+    const radioScheduled = document.getElementById('add-refresh-scheduled');
+    const inputScheduled = document.getElementById('add-scheduled');
+    const selectUnit = document.getElementById('add-unit');
+
+    if (groupInterval && groupScheduled) {
+      // Helper to activate a group
+      const activateGroup = (radio, input) => {
+        radio.checked = true;
+        // Focus after a short delay to ensure radio updates visually
+        setTimeout(() => input.focus(), 0);
+      };
+
+      // Click anywhere inside group → activate
+      groupInterval.addEventListener('click', (e) => {
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+        activateGroup(radioInterval, inputInterval);
+      });
+
+      groupScheduled.addEventListener('click', (e) => {
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+        activateGroup(radioScheduled, inputScheduled);
+      });
+
+      // Clicking the radio itself → focus the input
+      radioInterval.addEventListener('click', () => activateGroup(radioInterval, inputInterval));
+      radioScheduled.addEventListener('click', () => activateGroup(radioScheduled, inputScheduled));
+
+      // Focusing inputs → auto-select their radio
+      inputInterval.addEventListener('focus', () => (radioInterval.checked = true));
+      inputScheduled.addEventListener('focus', () => (radioScheduled.checked = true));
+      if (selectUnit) {
+        selectUnit.addEventListener('focus', () => (radioInterval.checked = true));
+      }
+    }
+  });
+</script>
+
+
+            </form>
+            <div class="buttons-container">
+                <button type="button" onclick="handleAction('add_to_playlist')" class="action-button">Save</button>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
