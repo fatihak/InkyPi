@@ -1,0 +1,19 @@
+# Claude Code project guidance (kept local, not shared)
+CLAUDE.md
+
+# Scratch notes / setup reminders (not part of the plugin)
+commands.txt
+claude.txt
+
+# Runtime-generated state (regenerated at run time)
+last_settings.json
+carousel_state.json
+
+# Local virtualenv / backups / work-in-progress copies
+venv/
+old/
+stock_tracker_plugin_for_reference/
+
+# Python cache
+__pycache__/
+*.pyc

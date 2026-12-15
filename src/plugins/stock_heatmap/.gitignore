@@ -1,0 +1,23 @@
+# Scratch notes / setup reminders (not part of the plugin)
+commands.txt
+claude.txt
+
+# Claude Code project guidance (kept local, not shared)
+CLAUDE.md
+
+# Design reference / debugging material (not shipped)
+heat_map_example.jpg
+accuracy_issue/
+
+# Local backups / work-in-progress copies
+old/
+
+# Runtime state / caches (regenerated at run time)
+last_settings.json
+instruments_cache.json
+price_history.json
+
+# Python cache
+__pycache__/
+venv/
+*.pyc

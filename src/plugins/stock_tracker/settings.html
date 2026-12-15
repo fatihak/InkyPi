@@ -1,0 +1,248 @@
+<!--
+  ===================================================================
+  InkyPi Stock Tracker Plugin Settings UI
+  ===================================================================
+-->
+
+<div class="plugin-settings">
+    <div style="padding: 15px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+
+        <h4 style="margin-top: 0; color: #0f172a; font-family: sans-serif;">📊 Multi-Market Radar Settings</h4>
+        <p style="color: #64748b; font-size: 13px; line-height: 1.5; font-family: sans-serif; margin-bottom: 15px;">
+            Search from indexed FTSE 100, S&P 500, Nasdaq 100, US ETFs and UK ETFs (e.g., <em>Diageo</em>, <em>Rio Tinto</em>, <em>VWRP</em>).
+        </p>
+
+        {% set last_rows = stock_last if (stock_last is defined and stock_last) else {} %}
+
+        <!-- Global options -->
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; font-family: sans-serif; margin-bottom: 16px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <label for="layout" style="font-weight: bold; font-size: 13px; color: #475569;">Layout</label>
+                <select id="layout" name="layout" onchange="applyLayout()"
+                        style="padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: sans-serif;">
+                    <option value="6"{% if last_rows.get('layout') != '12' %} selected{% endif %}>6 tickers &mdash; 1 column</option>
+                    <option value="12"{% if last_rows.get('layout') == '12' %} selected{% endif %}>12 tickers &mdash; 2 columns</option>
+                </select>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <label for="chart_range" style="font-weight: bold; font-size: 13px; color: #475569;">Chart range</label>
+                {% set cr = last_rows.get('chart_range') or 'auto' %}
+                <select id="chart_range" name="chart_range"
+                        style="padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: sans-serif;">
+                    <option value="auto"{% if cr == 'auto' %} selected{% endif %}>Auto (best available)</option>
+                    <option value="1d"{% if cr == '1d' %} selected{% endif %}>1 day (5-min)</option>
+                    <option value="5d"{% if cr == '5d' %} selected{% endif %}>5 days (15-min)</option>
+                    <option value="1mo"{% if cr == '1mo' %} selected{% endif %}>1 month (daily)</option>
+                    <option value="3mo"{% if cr == '3mo' %} selected{% endif %}>3 months (daily)</option>
+                    <option value="6mo"{% if cr == '6mo' %} selected{% endif %}>6 months (daily)</option>
+                    <option value="1y"{% if cr == '1y' %} selected{% endif %}>1 year (daily)</option>
+                </select>
+            </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 12px; font-family: sans-serif;">
+
+            <div style="display: flex; gap: 10px; font-weight: bold; font-size: 12px; color: #475569; margin-bottom: 2px;">
+                <div style="flex: 1;">Ticker Symbol</div>
+                <div style="flex: 1;">Display Name</div>
+            </div>
+
+            <!-- Default rows used when creating a new instance -->
+            <!-- Column 1 (rows 1-6): indices + metals   Column 2 (rows 7-12): US mega-caps -->
+            {% set default_tickers = ['^GSPC', '^NDX', '^FTSE', '^STOXX', 'GC=F', 'SI=F',
+                                      'AMZN', 'NVDA', 'GOOGL', 'META', 'AAPL', 'MSFT'] %}
+            {% set default_names   = ['S&P 500', 'Nasdaq 100', 'FTSE 100', 'STOXX Europe 600', 'Gold', 'Silver',
+                                      'Amazon', 'NVIDIA', 'Alphabet', 'Meta Platforms', 'Apple', 'Microsoft'] %}
+
+            {% for i in range(1, 13) %}
+            {% set idx = i - 1 %}
+
+            {% if i == 7 %}
+            <div id="extraRows">
+                <div style="font-weight: bold; font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin: 4px 0 10px;">
+                    Second column &mdash; rows 7 to 12
+                </div>
+            {% endif %}
+
+            <div style="display: flex; gap: 10px; position: relative; margin-bottom: 12px;">
+                <div style="flex: 1; position: relative;">
+                    <input type="text" id="ticker_{{ i }}" name="ticker_{{ i }}" placeholder="Type ticker..."
+                           value="{{ last_rows.get('ticker_' ~ i) or default_tickers[idx] }}"
+                           oninput="handleFastLookup(this, 'results_{{ i }}', 'name_{{ i }}')"
+                           autocomplete="off"
+                           style="width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                    <div id="results_{{ i }}" class="search-dropdown"></div>
+                </div>
+                <input type="text" id="name_{{ i }}" name="name_{{ i }}" placeholder="Display Name"
+                       value="{{ last_rows.get('name_' ~ i) or default_names[idx] }}"
+                       style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            {% if i == 12 %}
+            </div><!-- /extraRows -->
+            {% endif %}
+            {% endfor %}
+
+        </div>
+    </div>
+</div>
+
+<style>
+.search-dropdown {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 0 0 6px 6px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    z-index: 999;
+    max-height: 220px;
+    overflow-y: auto;
+}
+.search-dropdown div {
+    padding: 8px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    border-bottom: 1px solid #f1f5f9;
+}
+.search-dropdown div:hover {
+    background-color: #f1f5f9;
+    color: #2563eb;
+}
+.search-dropdown .status-msg {
+    color: #94a3b8;
+    font-style: italic;
+    cursor: default;
+}
+</style>
+
+<script>
+// Small embedded fallback library (FTSE 100 / UK ETFs / indices / mega-cap US).
+// Replaced at runtime by the full generated market_map.json when it loads.
+var GLOBAL_MARKET_MAP = [
+    {"s": "VWRP.L", "n": "Vanguard FTSE All-World (Acc)", "e": "LSE ETF"},
+    {"s": "VWRL.L", "n": "Vanguard FTSE All-World (Dist)", "e": "LSE ETF"},
+    {"s": "VUAG.L", "n": "Vanguard S&P 500 (Acc)", "e": "LSE ETF"},
+    {"s": "VUSA.L", "n": "Vanguard S&P 500 (Dist)", "e": "LSE ETF"},
+    {"s": "VUKG.L", "n": "Vanguard FTSE 100 (Acc)", "e": "LSE ETF"},
+    {"s": "DGE.L",  "n": "Diageo plc", "e": "FTSE 100"},
+    {"s": "RIO.L",  "n": "Rio Tinto plc", "e": "FTSE 100"},
+    {"s": "SHEL.L", "n": "Shell plc", "e": "FTSE 100"},
+    {"s": "BP.L",   "n": "BP plc", "e": "FTSE 100"},
+    {"s": "AZN.L",  "n": "AstraZeneca PLC", "e": "FTSE 100"},
+    {"s": "GSK.L",  "n": "GSK plc", "e": "FTSE 100"},
+    {"s": "HSBA.L", "n": "HSBC Holdings plc", "e": "FTSE 100"},
+    {"s": "BARC.L", "n": "Barclays PLC", "e": "FTSE 100"},
+    {"s": "LLOY.L", "n": "Lloyds Banking Group", "e": "FTSE 100"},
+    {"s": "ULVR.L", "n": "Unilever PLC", "e": "FTSE 100"},
+    {"s": "RR.L",   "n": "Rolls-Royce Holdings", "e": "FTSE 100"},
+    {"s": "^GSPC",  "n": "S&P 500 Index", "e": "INDEX"},
+    {"s": "^NDX",   "n": "Nasdaq 100 Index", "e": "INDEX"},
+    {"s": "^FTSE",  "n": "FTSE 100 Index", "e": "INDEX"},
+    {"s": "^STOXX", "n": "STOXX Europe 600 Index", "e": "INDEX"},
+    {"s": "GC=F",   "n": "Gold Futures", "e": "COMMODITY"},
+    {"s": "SI=F",   "n": "Silver Futures", "e": "COMMODITY"},
+    {"s": "SPY",    "n": "SPDR S&P 500 ETF Trust", "e": "US ETF"},
+    {"s": "QQQ",    "n": "Invesco QQQ Trust (Nasdaq 100)", "e": "US ETF"},
+    {"s": "AAPL",   "n": "Apple Inc.", "e": "NASDAQ 100"},
+    {"s": "MSFT",   "n": "Microsoft Corporation", "e": "NASDAQ 100"},
+    {"s": "NVDA",   "n": "NVIDIA Corporation", "e": "NASDAQ 100"},
+    {"s": "AMZN",   "n": "Amazon.com Inc.", "e": "NASDAQ 100"},
+    {"s": "GOOGL",  "n": "Alphabet Inc.", "e": "NASDAQ 100"},
+    {"s": "META",   "n": "Meta Platforms Inc.", "e": "NASDAQ 100"}
+];
+
+// Show or hide the second block of six rows based on the layout selection.
+function applyLayout() {
+    var sel = document.getElementById('layout');
+    var extra = document.getElementById('extraRows');
+    if (sel && extra) {
+        extra.style.display = (sel.value === '12') ? 'block' : 'none';
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    // Repopulate saved values when editing an existing plugin instance.
+    if (typeof loadPluginSettings !== 'undefined' && loadPluginSettings) {
+        for (var i = 1; i <= 12; i++) {
+            var savedTicker = pluginSettings['ticker_' + i];
+            var savedName = pluginSettings['name_' + i];
+            if (savedTicker !== undefined && savedTicker !== null) {
+                document.getElementById('ticker_' + i).value = savedTicker;
+            }
+            if (savedName !== undefined && savedName !== null) {
+                document.getElementById('name_' + i).value = savedName;
+            }
+        }
+        if (pluginSettings['layout']) {
+            document.getElementById('layout').value = pluginSettings['layout'];
+        }
+        if (pluginSettings['chart_range']) {
+            document.getElementById('chart_range').value = pluginSettings['chart_range'];
+        }
+    }
+    applyLayout();
+});
+
+// Load the full generated market map. InkyPi serves plugin files at
+// /images/<plugin_id>/<filename>, so this is the correct URL for market_map.json.
+fetch('/images/stock_tracker/market_map.json')
+    .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+    })
+    .then(function (data) {
+        if (Array.isArray(data) && data.length) {
+            GLOBAL_MARKET_MAP = data;
+            console.log('[StockTracker] Loaded market map:', data.length, 'symbols');
+        }
+    })
+    .catch(function (err) {
+        console.warn('[StockTracker] Using embedded fallback map:', err.message);
+    });
+
+function handleFastLookup(inputElem, resultsDivId, nameInputId) {
+    var query = inputElem.value.trim().toLowerCase();
+    var resultsContainer = document.getElementById(resultsDivId);
+
+    if (query.length < 1) {
+        resultsContainer.style.display = 'none';
+        resultsContainer.innerHTML = '';
+        return;
+    }
+
+    var matches = GLOBAL_MARKET_MAP.filter(function(item) {
+        return item.s.toLowerCase().indexOf(query) !== -1 ||
+               item.n.toLowerCase().indexOf(query) !== -1;
+    });
+
+    resultsContainer.style.display = 'block';
+    resultsContainer.innerHTML = '';
+
+    if (matches.length > 0) {
+        matches.slice(0, 8).forEach(function(item) {
+            var el = document.createElement('div');
+            el.innerHTML = '<strong>' + item.s + '</strong> - ' + item.n +
+                           ' <span style="color:#64748b; font-size:11px;">(' + item.e + ')</span>';
+
+            el.onclick = function() {
+                inputElem.value = item.s;
+                document.getElementById(nameInputId).value = item.n;
+                resultsContainer.style.display = 'none';
+            };
+            resultsContainer.appendChild(el);
+        });
+    } else {
+        resultsContainer.innerHTML = '<div class="status-msg">Press Save to use typed symbol</div>';
+    }
+}
+
+document.addEventListener('click', function(e) {
+    if (!e.target.closest('.plugin-settings')) {
+        document.querySelectorAll('.search-dropdown').forEach(function(el) { el.style.display = 'none'; });
+    }
+});
+</script>

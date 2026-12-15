@@ -1,0 +1,18 @@
+# Scratch notes / setup reminders (not part of the plugin)
+commands.txt
+claude.txt
+
+# Claude Code project guidance (kept local, not shared)
+CLAUDE.md
+
+# Runtime-generated state
+last_settings.json
+current_asset.step
+
+# Local backups / work-in-progress copies
+old/
+
+# Python cache
+__pycache__/
+venv/
+*.pyc

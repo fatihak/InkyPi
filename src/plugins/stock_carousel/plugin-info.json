@@ -1,0 +1,9 @@
+{
+  "id": "stock_carousel",
+  "class": "StockCarousel",
+  "name": "Stock Carousel",
+  "display_name": "Stock Carousel",
+  "description": "Rotating single-stock detail view with candlestick chart and key stats",
+  "version": "1.0.14",
+  "disabled": false
+}

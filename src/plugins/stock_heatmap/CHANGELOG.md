@@ -1,0 +1,46 @@
+# Stock Heatmap — Changelog
+
+## 1.1.0
+
+- The **OTHERS** tile now renders the **CNN Fear & Greed Index** as a
+  CNN-style half-donut gauge (five coloured zones, a needle at the current
+  score, the numeric value in the hub and the rating word beneath). The
+  "OTHERS" label and the grouped holdings count are kept above the gauge, so
+  the tile's real estate does double duty.
+- Adds an **optional** dependency on the [`fear-and-greed`](https://pypi.org/project/fear-and-greed/)
+  package. It is best-effort: if the package is missing or the CNN fetch fails,
+  the OTHERS tile falls back to its plain "N holdings" rendering and nothing
+  else changes. The gauge only appears when an OTHERS group exists.
+
+## 1.0.0
+
+First release.
+
+- Renders a Trading 212 portfolio as a squarified **treemap heatmap** on an
+  800×480 e-ink screen: tile area = the position's share of total invested value,
+  tile colour = its **daily** price change (green up / red down / dark-neutral
+  flat, intensity scaled to ±6 %).
+- Holdings come from the Trading 212 API. Both API generations are supported —
+  the current `GET /equity/positions` (`instrument` / `walletImpact` shape, HTTP
+  Basic auth) and the legacy `GET /equity/portfolio` (flat shape, raw token).
+  The auth scheme is chosen from whether the stored secret contains a `:`.
+- Trading 212 exposes no historical data, so the daily change is computed from
+  the plugin's **own price history**: every render appends each holding's live
+  `currentPrice` to `price_history.json`, and the change is that price versus the
+  most recent snapshot from an earlier day. This uses Trading 212's own prices
+  (matching the app) with no second data source — but the first render shows no
+  percentages, and the header says *Recording prices* until the next update.
+  Newly-opened positions and references older than 5 days show no percentage.
+  (Weekly / monthly / yearly are omitted for now; a `lookback_days` seam remains
+  so they can be re-added from a longer history.)
+- **Account** toggle for the Live or Practice (Demo) environment, and an optional
+  custom title.
+- Positions are drawn as tiles (largest first) with the ticker shown as Trading
+  212 shows it (`SSLN`, not `SSLNl`); tile text scales down on small positions
+  and is dropped on the tiniest. The smallest holdings that together make up 25%
+  of the portfolio's value are grouped into an **OTHERS** tile pinned to the
+  bottom-right corner.
+- Instrument metadata is cached on disk for 24 h (rate-limited endpoint) and
+  Yahoo lookups for 15 minutes.
+- API key is read from the repo-root `.env` as `STOCK_HEATMAP_SECRET`, entered
+  through the InkyPi **API Keys** page.

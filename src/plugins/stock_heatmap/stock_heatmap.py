@@ -1,0 +1,894 @@
+"""Stock Heatmap plugin for InkyPi.
+
+Renders a Trading 212 portfolio as a proportional treemap on the e-ink display:
+each holding is a tile whose **area** is the position's share of total invested
+value and whose **colour** is its price change over a chosen period (green up,
+red down, dark-neutral flat).
+
+Data sources
+------------
+* **Trading 212 API** (``https://docs.trading212.com/api``) supplies the current
+  holdings, their market value and their live ``currentPrice``. Both API
+  generations are handled: the current ``GET /equity/positions`` (``instrument``
+  / ``walletImpact`` shape, HTTP Basic auth with ``KEY:SECRET``) and the legacy
+  ``GET /equity/portfolio`` (flat shape, raw ``Authorization: <token>``). The
+  auth scheme is picked from whether the stored secret contains a ``:``.
+* **Local price history** (``price_history.json`` in this folder) - the plugin
+  records every holding's ``currentPrice`` on each render, keyed by date. The
+  daily change is that price versus the most recent snapshot from an earlier
+  day. This uses Trading 212's own prices (so it matches the app) and needs no
+  second data source, but the first render has no prior day to compare against.
+
+The API key is stored in the repo-root ``.env`` as ``STOCK_HEATMAP_SECRET`` and
+is entered through the InkyPi **API Keys** page.
+"""
+
+import os
+import json
+import time
+import math
+import base64
+import logging
+from datetime import datetime, date
+
+import requests
+from PIL import Image, ImageDraw, ImageFont
+
+from plugins.base_plugin.base_plugin import BasePlugin
+
+__version__ = "1.1.0"
+
+logger = logging.getLogger(__name__)
+
+# Absolute paths so file operations work regardless of the process working dir.
+PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+FONTS_DIR = os.path.join(PLUGIN_DIR, "fonts")
+LAST_SETTINGS_PATH = os.path.join(PLUGIN_DIR, "last_settings.json")
+INSTRUMENTS_CACHE_PATH = os.path.join(PLUGIN_DIR, "instruments_cache.json")
+PRICE_HISTORY_PATH = os.path.join(PLUGIN_DIR, "price_history.json")
+
+ENV_KEY = "STOCK_HEATMAP_SECRET"
+
+INSTRUMENTS_TTL = 24 * 60 * 60   # metadata/instruments is rate-limited to 1 req / 50 s
+HISTORY_KEEP_DAYS = 400          # dates retained in price_history.json
+STALE_AFTER_DAYS = 5            # a prior snapshot older than this is not a "daily" reference
+
+# The heatmap shows the daily price change only, from locally recorded prices.
+# Weekly / monthly / yearly can be re-added by keeping a longer `price_history`
+# and picking an older snapshot (see `_period_change`'s `lookback_days`) plus
+# restoring the Period dropdown in settings.html.
+PERIODS = {
+    "daily": {"label": "Daily", "lookback_days": 1},
+}
+DEFAULT_PERIOD = "daily"
+
+CURRENCY_SYMBOLS = {
+    "USD": "$", "GBP": "£", "GBX": "£", "EUR": "€", "JPY": "¥", "CNY": "¥",
+    "CHF": "CHF ", "CAD": "C$", "AUD": "A$", "NZD": "NZ$", "HKD": "HK$",
+}
+
+# --- Dark theme, chosen to quantise cleanly onto the 7-colour e-ink palette ---
+BG = (22, 25, 32)
+HEADER_BG = (13, 15, 20)
+TILE_FLAT = (44, 49, 60)          # ~0 % change
+TILE_POS = (28, 192, 84)          # at +cap  (saturated so it quantises to clean green)
+TILE_NEG = (220, 40, 40)          # at -cap  (saturated so it quantises to clean red)
+TILE_UNKNOWN = (58, 62, 72)       # no change data at all
+TILE_OTHERS = (50, 54, 64)        # the grouped "OTHERS" tile
+DEFAULT_CAP = 6.0                 # % change that maps to full colour saturation
+OTHERS_FRACTION = 0.25            # smallest holdings summing to 25 % of portfolio value are grouped
+
+# --- CNN Fear & Greed gauge (drawn inside the OTHERS tile) --------------------
+# CNN's five zones, as (upper bound on the 0-100 scale, rating key, caption).
+FG_ZONES = [
+    (25.0, "extreme fear", "EXTREME FEAR"),
+    (45.0, "fear", "FEAR"),
+    (55.0, "neutral", "NEUTRAL"),
+    (75.0, "greed", "GREED"),
+    (100.01, "extreme greed", "EXTREME GREED"),
+]
+# Saturated on purpose so the wedges quantise to clean red / green on e-ink.
+FG_ZONE_COLOURS = {
+    "extreme fear": (220, 33, 33),     # deep red
+    "fear": (196, 58, 52),            # red
+    "neutral": (78, 84, 96),          # grey (unchanged)
+    "greed": (34, 150, 72),           # green
+    "extreme greed": (28, 192, 84),    # deep green
+}
+
+HEADER_H = 62
+TILE_GAP = 3
+
+_FONT_CACHE = {}
+
+
+def _load_font(size, bold=False):
+    """Loads a TrueType font at ``size`` px, preferring the bundled ``fonts/``
+    folder, then common system fonts, and only as a last resort Pillow's
+    fixed-size bitmap font (which ignores ``size`` - a warning is logged)."""
+    key = (int(size), bool(bold))
+    cached = _FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    if bold:
+        bundled = ["BBCReithSans_Bd.ttf", "ARIALBD.TTF", "ARIAL.TTF"]
+        system = ["arialbd.ttf", "DejaVuSans-Bold.ttf"]
+    else:
+        bundled = ["BBCReithSans_Rg.ttf", "ARIAL.TTF"]
+        system = ["arial.ttf", "DejaVuSans.ttf"]
+
+    font = None
+    for name in bundled:
+        try:
+            font = ImageFont.truetype(os.path.join(FONTS_DIR, name), int(size))
+            break
+        except (OSError, IOError):
+            continue
+    if font is None:
+        for name in system:
+            try:
+                font = ImageFont.truetype(name, int(size))
+                break
+            except (OSError, IOError):
+                continue
+    if font is None:
+        logger.warning("[StockHeatmap] No TrueType font available; using Pillow's "
+                       "fixed-size bitmap font (requested size %s ignored).", size)
+        font = ImageFont.load_default()
+
+    _FONT_CACHE[key] = font
+    return font
+
+
+def _blend(a, b, t):
+    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+
+
+def _change_colour(pct, cap):
+    """Flat -> green for positive change, flat -> red for negative; ``None`` grey."""
+    if pct is None:
+        return TILE_UNKNOWN
+    t = max(-1.0, min(1.0, pct / cap)) if cap else 0.0
+    return _blend(TILE_FLAT, TILE_POS, t) if t >= 0 else _blend(TILE_FLAT, TILE_NEG, -t)
+
+
+def _text_on(fill):
+    lum = 0.299 * fill[0] + 0.587 * fill[1] + 0.114 * fill[2]
+    return (17, 20, 26) if lum > 150 else (244, 244, 244)
+
+
+def _format_value(amount, code):
+    code = (code or "").upper()
+    sym = CURRENCY_SYMBOLS.get(code, "")
+    body = f"{amount:,.0f}" if abs(amount) >= 1000 else f"{amount:,.2f}"
+    return f"{sym}{body}" if sym else (f"{body} {code}".strip())
+
+
+def _display_ticker(t212_ticker):
+    """Bare symbol as Trading 212 shows it: ``AAPL_US_EQ`` -> ``AAPL``,
+    ``SSLNl_EQ`` -> ``SSLN`` (the trailing lowercase exchange letter is dropped)."""
+    if not t212_ticker:
+        return "?"
+    base = t212_ticker.split("_", 1)[0]
+    trimmed = base.rstrip("abcdefghijklmnopqrstuvwxyz")
+    return (trimmed or base).upper()
+
+
+# --------------------------------------------------------------------------- #
+# Trading 212 client
+# --------------------------------------------------------------------------- #
+
+def _t212_base(environment):
+    host = "demo" if environment == "demo" else "live"
+    return f"https://{host}.trading212.com/api/v0"
+
+
+def _t212_headers(secret):
+    secret = (secret or "").strip()
+    if ":" in secret:
+        token = base64.b64encode(secret.encode("utf-8")).decode("ascii")
+        auth = f"Basic {token}"
+    else:
+        auth = secret
+    return {"Authorization": auth, "User-Agent": "InkyPi-StockHeatmap/1.0"}
+
+
+def _t212_get(base, path, secret, timeout=20):
+    """GET with one short retry on HTTP 429."""
+    url = base + path
+    headers = _t212_headers(secret)
+    resp = None
+    for attempt in range(2):
+        resp = requests.get(url, headers=headers, timeout=timeout)
+        if resp.status_code == 429 and attempt == 0:
+            time.sleep(2.0)
+            continue
+        break
+    return resp
+
+
+def _normalise_positions(raw):
+    """Flatten either API generation's position list into a common shape."""
+    out = []
+    if not isinstance(raw, list):
+        return out
+    for it in raw:
+        if not isinstance(it, dict):
+            continue
+        inst = it.get("instrument")
+        if isinstance(inst, dict):
+            # Current API: prices in instrument currency, walletImpact in account currency.
+            wi = it.get("walletImpact") or {}
+            qty = float(it.get("quantity") or 0)
+            price = float(it.get("currentPrice") or 0)
+            mv = wi.get("currentValue")
+            mv = float(mv) if mv is not None else qty * price
+            cost = wi.get("totalCost")
+            pl = wi.get("unrealizedProfitLoss")
+            pl_pct = (100.0 * float(pl) / float(cost)) if (pl is not None and cost) else None
+            out.append({
+                "ticker": inst.get("ticker", ""),
+                "name": inst.get("name") or inst.get("shortName") or "",
+                "isin": inst.get("isin", ""),
+                "currency": inst.get("currency", ""),
+                "current_price": price,
+                "market_value": mv,
+                "value_currency": wi.get("currency", ""),
+                "lifetime_pl_pct": pl_pct,
+            })
+        elif "ticker" in it:
+            # Legacy API: no per-position market value, no FX rate -> value is in
+            # the instrument's own currency (fine for relative sizing within a
+            # single-currency account; documented in the README).
+            qty = float(it.get("quantity") or 0)
+            price = float(it.get("currentPrice") or 0)
+            avg = float(it.get("averagePrice") or 0)
+            ppl = it.get("ppl")
+            cost = qty * avg
+            pl_pct = (100.0 * float(ppl) / cost) if (ppl is not None and cost) else None
+            out.append({
+                "ticker": it.get("ticker", ""),
+                "name": "",
+                "isin": "",
+                "currency": "",
+                "current_price": price,
+                "market_value": qty * price,
+                "value_currency": "",
+                "lifetime_pl_pct": pl_pct,
+            })
+    return out
+
+
+def _fetch_positions(base, secret):
+    """Try the current endpoint, then the legacy one. Raises on total failure."""
+    attempts = []
+    saw_401 = False
+    for path in ("/equity/positions", "/equity/portfolio"):
+        try:
+            resp = _t212_get(base, path, secret)
+        except Exception as e:  # network error
+            attempts.append(f"{path}: {e}")
+            continue
+        if resp.status_code == 200:
+            try:
+                positions = _normalise_positions(resp.json())
+            except ValueError:
+                attempts.append(f"{path}: non-JSON response")
+                continue
+            logger.info("[StockHeatmap] positions via %s (%d holdings)", path, len(positions))
+            return positions
+        body = (resp.text or "").strip().replace("\n", " ")[:160]
+        attempts.append(f"{path}: HTTP {resp.status_code} {body}".strip())
+        saw_401 = saw_401 or resp.status_code in (401, 403)
+
+    detail = " | ".join(attempts)
+    logger.error("[StockHeatmap] positions request failed: %s", detail)
+    hint = ""
+    if saw_401:
+        env = "demo" if "demo." in base else "live"
+        colon = ":" in (secret or "")
+        hint = (" - Trading 212 rejected the key (401). Check: (1) the Account "
+                f"setting matches where the key was created (currently '{env}'); "
+                "(2) you entered BOTH parts as KEY:SECRET"
+                + ("" if colon else " - the stored value has no ':' so only a key "
+                   "was entered") + ".")
+    raise RuntimeError(f"Trading 212 positions request failed ({detail}){hint}")
+
+
+def _load_instruments(base, secret):
+    """ticker -> {name, shortName, isin, currency, type}, cached on disk ~24 h.
+
+    A miss or an error is non-fatal - holdings then fall back to their raw
+    ticker for the display name.
+    """
+    try:
+        if os.path.exists(INSTRUMENTS_CACHE_PATH):
+            if time.time() - os.path.getmtime(INSTRUMENTS_CACHE_PATH) < INSTRUMENTS_TTL:
+                with open(INSTRUMENTS_CACHE_PATH, "r", encoding="utf-8") as f:
+                    return json.load(f)
+    except Exception as e:
+        logger.debug("[StockHeatmap] instruments cache read failed: %s", e)
+
+    try:
+        resp = _t212_get(base, "/equity/metadata/instruments", secret, timeout=45)
+        if resp.status_code == 200:
+            index = {}
+            for it in resp.json():
+                if isinstance(it, dict) and it.get("ticker"):
+                    index[it["ticker"]] = {
+                        "name": it.get("name", ""),
+                        "shortName": it.get("shortName", ""),
+                        "isin": it.get("isin", ""),
+                        "currency": it.get("currencyCode", ""),
+                        "type": it.get("type", ""),
+                    }
+            try:
+                with open(INSTRUMENTS_CACHE_PATH, "w", encoding="utf-8") as f:
+                    json.dump(index, f)
+            except Exception as e:
+                logger.debug("[StockHeatmap] instruments cache write failed: %s", e)
+            return index
+        logger.warning("[StockHeatmap] instruments metadata HTTP %s", resp.status_code)
+    except Exception as e:
+        logger.warning("[StockHeatmap] instruments metadata fetch failed: %s", e)
+
+    try:  # a stale cache still beats nothing
+        with open(INSTRUMENTS_CACHE_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+# --------------------------------------------------------------------------- #
+# Local price history  (price_history.json: {"YYYY-MM-DD": {ticker: price}})
+# --------------------------------------------------------------------------- #
+
+def _load_price_history():
+    try:
+        with open(PRICE_HISTORY_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_price_history(history):
+    for old in sorted(history)[:-HISTORY_KEEP_DAYS]:
+        history.pop(old, None)
+    try:
+        with open(PRICE_HISTORY_PATH, "w", encoding="utf-8") as f:
+            json.dump(history, f)
+    except Exception as e:
+        logger.debug("[StockHeatmap] price history write failed: %s", e)
+
+
+def _record_snapshot(history, holdings, today):
+    """Overwrite today's snapshot with the current prices of every holding."""
+    snap = dict(history.get(today, {}))
+    for h in holdings:
+        price = h.get("current_price")
+        if price and price > 0:
+            snap[h["ticker"]] = price
+    history[today] = snap
+
+
+def _period_change(history, ticker, current_price, today, lookback_days=1):
+    """Percentage change of ``current_price`` against the most recent stored
+    price on a date at least ``lookback_days`` before ``today``.
+
+    ``None`` when there is no usable prior snapshot (first run, a newly-opened
+    position, or the last snapshot is older than ``STALE_AFTER_DAYS``).
+    """
+    if not current_price or current_price <= 0:
+        return None
+
+    today_iso = today.isoformat()
+    cutoff = (today.toordinal() - lookback_days)
+    prev_iso, prev_price = None, None
+    for d in sorted(history):                 # ascending -> keep the latest match
+        if d >= today_iso:
+            break
+        try:
+            if date.fromisoformat(d).toordinal() > cutoff:
+                continue
+        except ValueError:
+            continue
+        price = history[d].get(ticker)
+        if price and price > 0:
+            prev_iso, prev_price = d, price
+
+    if prev_price is None:
+        return None
+    try:
+        if (today - date.fromisoformat(prev_iso)).days > STALE_AFTER_DAYS:
+            return None
+    except ValueError:
+        return None
+    return (current_price - prev_price) / prev_price * 100.0
+
+
+# --------------------------------------------------------------------------- #
+# Squarified treemap  (port of the canonical `squarify` algorithm,
+# Bruls, Huizing & van Wijk 2000)
+# --------------------------------------------------------------------------- #
+
+def _sq_layout_row(sizes, x, y, dy):
+    width = sum(sizes) / dy
+    rects, cy = [], y
+    for s in sizes:
+        rects.append((x, cy, x + width, cy + s / width))
+        cy += s / width
+    return rects
+
+
+def _sq_layout_col(sizes, x, y, dx):
+    height = sum(sizes) / dx
+    rects, cx = [], x
+    for s in sizes:
+        rects.append((cx, y, cx + s / height, y + height))
+        cx += s / height
+    return rects
+
+
+def _sq_layout(sizes, x, y, dx, dy):
+    return _sq_layout_row(sizes, x, y, dy) if dx >= dy else _sq_layout_col(sizes, x, y, dx)
+
+
+def _sq_leftover(sizes, x, y, dx, dy):
+    covered = sum(sizes)
+    if dx >= dy:
+        width = covered / dy
+        return x + width, y, dx - width, dy
+    height = covered / dx
+    return x, y + height, dx, dy - height
+
+
+def _sq_worst(sizes, x, y, dx, dy):
+    ratios = []
+    for (rx0, ry0, rx1, ry1) in _sq_layout(sizes, x, y, dx, dy):
+        w, h = rx1 - rx0, ry1 - ry0
+        if w <= 0 or h <= 0:
+            return float("inf")
+        ratios.append(max(w / h, h / w))
+    return max(ratios) if ratios else float("inf")
+
+
+def _squarify(sizes, x, y, dx, dy):
+    sizes = [float(s) for s in sizes if s > 0]
+    if not sizes:
+        return []
+    if len(sizes) == 1:
+        return _sq_layout(sizes, x, y, dx, dy)
+
+    i = 1
+    while i < len(sizes) and _sq_worst(sizes[:i], x, y, dx, dy) >= _sq_worst(sizes[:i + 1], x, y, dx, dy):
+        i += 1
+    current, remaining = sizes[:i], sizes[i:]
+    lx, ly, ldx, ldy = _sq_leftover(current, x, y, dx, dy)
+    return _sq_layout(current, x, y, dx, dy) + _squarify(remaining, lx, ly, ldx, ldy)
+
+
+def _squarify_normalised(values, x, y, dx, dy):
+    total = sum(v for v in values if v > 0)
+    if total <= 0 or dx <= 0 or dy <= 0:
+        return []
+    scale = (dx * dy) / total
+    return _squarify([v * scale for v in values], x, y, dx, dy)
+
+
+def _split_others(holdings, fraction=OTHERS_FRACTION):
+    """Group the smallest holdings that together make up ``fraction`` of the
+    portfolio's total value (``quantity * price`` per position) into one 'OTHERS'
+    pseudo-holding. Returns ``(kept, others_or_None)``; ``holdings`` must already
+    be sorted by ``market_value`` descending."""
+    total = sum(h["market_value"] for h in holdings)
+    if total <= 0:
+        return holdings, None
+
+    # Walk from the smallest holding up, grouping while the running total stays
+    # within ``fraction`` of the portfolio value (so OTHERS never exceeds it).
+    target = total * fraction
+    acc = 0.0
+    split_idx = len(holdings)  # first (largest) holding that falls into OTHERS
+    for i in range(len(holdings) - 1, -1, -1):
+        if acc + holdings[i]["market_value"] > target:
+            break
+        acc += holdings[i]["market_value"]
+        split_idx = i
+
+    n_others = len(holdings) - split_idx
+    if n_others < 3 or split_idx < 3:
+        return holdings, None
+    kept = holdings[:split_idx]
+    tail = holdings[split_idx:]
+    others = {
+        "display": "OTHERS",
+        "is_others": True,
+        "count": len(tail),
+        "market_value": sum(h["market_value"] for h in tail),
+        "pct": None,
+        "muted": True,
+    }
+    return kept, others
+
+
+def _fetch_fear_greed():
+    """CNN Fear & Greed index as ``(value, rating_key, caption)`` or ``None``.
+
+    Optional and best-effort: it needs the ``fear-and-greed`` package plus
+    network access. Any failure returns ``None`` and the OTHERS tile falls back
+    to its plain "N holdings" rendering. The import is deferred to here (rather
+    than module scope) because ``fear_and_greed`` installs a process-wide
+    ``requests_cache`` on import - confining that to an actual gauge render.
+    """
+    try:
+        import fear_and_greed
+    except Exception as e:  # package (or its deps) not installed
+        logger.info("[StockHeatmap] fear-and-greed unavailable (%s); OTHERS gauge skipped", e)
+        return None
+    try:
+        idx = fear_and_greed.get()
+        value = max(0.0, min(100.0, float(idx.value)))
+        rating = str(getattr(idx, "description", "") or "").strip().lower()
+        caption = ""
+        for hi, key, cap in FG_ZONES:
+            if rating == key or (rating not in FG_ZONE_COLOURS and value < hi):
+                rating, caption = key, cap
+                break
+        if not caption:  # rating was an unknown string and value fell through
+            rating, caption = FG_ZONES[-1][1], FG_ZONES[-1][2]
+        logger.info("[StockHeatmap] fear & greed %.0f (%s)", value, rating)
+        return (value, rating, caption)
+    except Exception as e:
+        logger.warning("[StockHeatmap] fear & greed fetch failed: %s", e)
+        return None
+
+
+def _layout_tiles(kept, others, ax, ay, aw, ah):
+    """Squarified rects for ``kept``; if ``others`` is given it is pinned to a
+    rectangle in the bottom-right corner and the rest of the area is tiled
+    around it. Returns a list of ``(item, (x0, y0, x1, y1))``."""
+    if not others:
+        rects = _squarify_normalised([h["market_value"] for h in kept], ax, ay, aw, ah)
+        return list(zip(kept, rects))
+
+    kept_val = sum(h["market_value"] for h in kept) or 1.0
+    ofrac = min(0.35, max(0.04, others["market_value"] / (kept_val + others["market_value"])))
+
+    full = aw * ah
+    ow = min(aw * 0.5, max(96.0, (ofrac * full) ** 0.5 * 1.15))
+    oh = min(ah * 0.5, max(64.0, ofrac * full / ow))
+    others_rect = (ax + aw - ow, ay + ah - oh, ax + aw, ay + ah)
+
+    # Region A = full-width band above the OTHERS block; Region B = the strip to
+    # its left. Assign holdings largest-first to A up to its area share, rest to B.
+    a_w, a_h = aw, ah - oh
+    b_w, b_h = aw - ow, oh
+    area_a, area_b = a_w * a_h, max(0.0, b_w) * b_h
+    target_a = kept_val * (area_a / (area_a + area_b)) if (area_a + area_b) else kept_val
+
+    list_a, list_b, acc = [], [], 0.0
+    for h in kept:
+        if acc < target_a or not list_a:
+            list_a.append(h)
+            acc += h["market_value"]
+        else:
+            list_b.append(h)
+    if not list_b and len(list_a) >= 2:  # keep region B filled so no gap is left
+        cut = max(1, len(list_a) // 3)
+        list_a, list_b = list_a[:-cut], list_a[-cut:]
+
+    placed = list(zip(list_a, _squarify_normalised(
+        [h["market_value"] for h in list_a], ax, ay, a_w, a_h)))
+    if list_b and b_w > 10:
+        placed += list(zip(list_b, _squarify_normalised(
+            [h["market_value"] for h in list_b], ax, ay + a_h, b_w, b_h)))
+    placed.append((others, others_rect))
+    return placed
+
+
+# --------------------------------------------------------------------------- #
+# Plugin
+# --------------------------------------------------------------------------- #
+
+class StockHeatmap(BasePlugin):
+    """Trading 212 portfolio exposure heatmap for InkyPi."""
+
+    # ---- settings ------------------------------------------------------- #
+
+    def generate_settings_template(self):
+        template_params = super().generate_settings_template()
+
+        last = {}
+        try:
+            if os.path.exists(LAST_SETTINGS_PATH):
+                with open(LAST_SETTINGS_PATH, "r", encoding="utf-8") as f:
+                    last = json.load(f)
+        except Exception as e:
+            logger.debug("[StockHeatmap] could not read last_settings.json: %s", e)
+        template_params["heatmap_last"] = last if isinstance(last, dict) else {}
+        template_params["api_key"] = {
+            "required": True,
+            "service": "Trading 212",
+            "expected_key": ENV_KEY,
+        }
+        return template_params
+
+    def _save_last_settings(self, period, environment, title):
+        try:
+            with open(LAST_SETTINGS_PATH, "w", encoding="utf-8") as f:
+                json.dump({"period": period, "environment": environment, "title": title},
+                          f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            logger.debug("[StockHeatmap] could not write last_settings.json: %s", e)
+
+    # ---- drawing ---------------------------------------------------- #
+
+    def _message_image(self, width, height, message):
+        image = Image.new("RGB", (width, height), BG)
+        draw = ImageDraw.Draw(image)
+        font = _load_font(22, bold=True)
+        tw = draw.textlength(message, font=font)
+        draw.text(((width - tw) / 2, height / 2 - 16), message, font=font, fill=(220, 220, 220))
+        return image
+
+    def _draw_header(self, draw, width, title, period, total_value, currency, note=""):
+        draw.rectangle([0, 0, width, HEADER_H], fill=HEADER_BG)
+        draw.text((16, 9), title.upper(), font=_load_font(24, bold=True), fill=(240, 240, 240))
+
+        bits = [note] if note else [f"{PERIODS[period]['label']} price change"]
+        if total_value:
+            bits.append(f"{_format_value(total_value, currency)} invested")
+        bits.append("as of " + datetime.now().strftime("%d %b %H:%M"))
+        draw.text((17, 40), "   ".join(bits), font=_load_font(13), fill=(150, 154, 164))
+
+    def _draw_tile(self, draw, rect, item, cap):
+        x0, y0, x1, y1 = rect
+        x0 += TILE_GAP / 2
+        y0 += TILE_GAP / 2
+        x1 -= TILE_GAP / 2
+        y1 -= TILE_GAP / 2
+        tw, th = x1 - x0, y1 - y0
+        if tw < 3 or th < 3:
+            return
+
+        is_others = item.get("is_others")
+        pct = item.get("pct")
+        fill = TILE_OTHERS if is_others else _change_colour(pct, cap)
+        radius = 6 if min(tw, th) > 18 else 2
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=fill)
+
+        colour = _text_on(fill)
+        disp = item["display"]
+
+        # Ticker: shrink to fit the tile, down to a small but still-readable size.
+        tsize = int(max(6, min(30, th * 0.34, tw * 0.46)))
+        tfont = _load_font(tsize, bold=True)
+        while tsize > 6 and draw.textlength(disp, font=tfont) > tw - 4:
+            tsize -= 1
+            tfont = _load_font(tsize, bold=True)
+        show_ticker = th >= 9 and draw.textlength(disp, font=tfont) <= tw - 3
+
+        pct_txt = None
+        if is_others:
+            pct_txt = f"{item.get('count', 0)} holdings"
+        elif pct is not None:
+            pct_txt = f"{pct:+.2f}%"
+        psize = int(max(6, min(18, th * 0.24, tw * 0.30)))
+        pfont = _load_font(psize)
+        # Only add the percentage when the ticker and it both fit stacked.
+        show_pct = (pct_txt is not None
+                    and th >= tsize + psize + 6
+                    and draw.textlength(pct_txt, font=pfont) <= tw - 3)
+
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        if show_ticker and show_pct:
+            gap = 2 if tsize <= 12 else 3
+            block = tsize + gap + psize
+            ty = cy - block / 2
+            draw.text((cx - draw.textlength(disp, font=tfont) / 2, ty), disp,
+                      font=tfont, fill=colour)
+            draw.text((cx - draw.textlength(pct_txt, font=pfont) / 2, ty + tsize + gap),
+                      pct_txt, font=pfont, fill=colour)
+        elif show_ticker:
+            draw.text((cx - draw.textlength(disp, font=tfont) / 2, cy - tsize / 2), disp,
+                      font=tfont, fill=colour)
+
+    def _draw_others_gauge(self, draw, rect, item, fg):
+        """Render the OTHERS tile as a CNN-style Fear & Greed half-donut gauge.
+
+        The "OTHERS" label and the grouped holdings count are kept at the top;
+        the gauge (five coloured zones, a needle at the current value and the
+        numeric score) fills the rest. Falls back to the plain OTHERS tile when
+        the tile is too small or ``fg`` is missing.
+        """
+        x0, y0, x1, y1 = rect
+        x0 += TILE_GAP / 2
+        y0 += TILE_GAP / 2
+        x1 -= TILE_GAP / 2
+        y1 -= TILE_GAP / 2
+        w, h = x1 - x0, y1 - y0
+        value, rating, caption = fg if fg else (None, None, None)
+
+        pad = 8
+        bx0, by0, bx1, by1 = x0 + pad, y0 + pad, x1 - pad, y1 - pad
+        bw, bh = bx1 - bx0, by1 - by0
+        cx = (bx0 + bx1) / 2
+
+        # top_h holds the OTHERS label + count; cap_gap is the room kept below
+        # the hub for the rating word. Size the arc, then shrink it if the hub
+        # and caption would overflow the bottom edge.
+        top_h, cap_gap = 30, 20
+        r_out = min(bw / 2.0 - 4, (bh - top_h - cap_gap) / 1.28)
+        r_hub = min(34.0, max(12.0, r_out * 0.30))
+        overflow = (by0 + top_h + r_out + r_hub + cap_gap) - by1
+        if overflow > 0:
+            r_out -= overflow
+            r_hub = min(34.0, max(12.0, r_out * 0.30))
+        if fg is None or w < 90 or h < 90 or r_out < 34:
+            return self._draw_tile(draw, rect, item, DEFAULT_CAP)
+
+        radius = 6 if min(w, h) > 18 else 2
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=TILE_OTHERS)
+
+        # --- kept from the old OTHERS tile: label + grouped holdings count ---
+        label_font = _load_font(13, bold=True)
+        count_font = _load_font(10)
+        count_txt = f"{item.get('count', 0)} holdings"
+        draw.text((cx - draw.textlength("OTHERS", font=label_font) / 2, by0),
+                  "OTHERS", font=label_font, fill=(228, 230, 236))
+        draw.text((cx - draw.textlength(count_txt, font=count_font) / 2, by0 + 14),
+                  count_txt, font=count_font, fill=(150, 154, 164))
+
+        # --- half-donut gauge -------------------------------------------- #
+        cy = by0 + top_h + r_out                 # centre sits on the flat edge
+        r_in = r_out * 0.60
+
+        def _ang(v):                              # 0 -> 180deg (W), 100 -> 360deg (E)
+            return 180.0 + 1.8 * max(0.0, min(100.0, v))
+
+        lo, active_bounds = 0.0, (0.0, 100.0)
+        for hi, key, _ in FG_ZONES:
+            hi_c = min(hi, 100.0)
+            base = FG_ZONE_COLOURS[key]
+            fill = base if key == rating else _blend(base, TILE_OTHERS, 0.32)
+            draw.pieslice([cx - r_out, cy - r_out, cx + r_out, cy + r_out],
+                          _ang(lo), _ang(hi_c), fill=fill)
+            if key == rating:
+                active_bounds = (lo, hi_c)
+            lo = hi_c
+        # carve the centre out to leave a band
+        draw.pieslice([cx - r_in, cy - r_in, cx + r_in, cy + r_in], 180, 360,
+                      fill=TILE_OTHERS)
+        # trace the active zone's outer edge so it reads as selected
+        draw.arc([cx - r_out, cy - r_out, cx + r_out, cy + r_out],
+                 _ang(active_bounds[0]), _ang(active_bounds[1]),
+                 fill=(238, 239, 244), width=2)
+
+        # needle
+        rad = math.radians(_ang(value))
+        tip = (cx + (r_out - 4) * math.cos(rad), cy + (r_out - 4) * math.sin(rad))
+        perp = rad + math.pi / 2
+        bh_ = 4.5
+        b1 = (cx + bh_ * math.cos(perp), cy + bh_ * math.sin(perp))
+        b2 = (cx - bh_ * math.cos(perp), cy - bh_ * math.sin(perp))
+        draw.polygon([b1, tip, b2], fill=(233, 234, 239))
+
+        # hub + numeric score
+        draw.ellipse([cx - r_hub, cy - r_hub, cx + r_hub, cy + r_hub],
+                     fill=(28, 32, 40), outline=(92, 98, 112))
+        nsize = int(min(r_hub * 1.3, 20))
+        draw.text((cx, cy), str(int(round(value))), font=_load_font(nsize, bold=True),
+                  fill=(240, 241, 246), anchor="mm")
+
+        # rating caption, centred in the gap between the hub and the bottom edge
+        rate_col = _blend(FG_ZONE_COLOURS[rating], (255, 255, 255), 0.4)
+        csize = 11
+        cfont = _load_font(csize, bold=True)
+        while csize > 7 and draw.textlength(caption, font=cfont) > bw:
+            csize -= 1
+            cfont = _load_font(csize, bold=True)
+        draw.text((cx, (cy + r_hub + by1) / 2), caption,
+                  font=cfont, fill=rate_col, anchor="mm")
+
+    # ---- main entry point ----------------------------------------- #
+
+    def generate_image(self, settings, device_config):
+        settings = settings if isinstance(settings, dict) else {}
+
+        secret = None
+        if device_config is not None:
+            secret = device_config.load_env_key(ENV_KEY)
+        if not secret:
+            raise RuntimeError(
+                "Trading 212 API key not configured. Add STOCK_HEATMAP_SECRET on the "
+                "API Keys page.")
+
+        period = str(settings.get("period", DEFAULT_PERIOD)).strip().lower()
+        if period not in PERIODS:
+            period = DEFAULT_PERIOD
+        environment = str(settings.get("environment", "live")).strip().lower()
+        if environment not in ("live", "demo"):
+            environment = "live"
+        title = str(settings.get("title", "")).strip() or "Portfolio Heatmap"
+
+        self._save_last_settings(period, environment, title)
+
+        width, height = 800, 480
+        if device_config is not None and hasattr(device_config, "get_resolution"):
+            try:
+                width, height = device_config.get_resolution()
+            except Exception:
+                pass
+            try:
+                if device_config.get_config("orientation") == "vertical":
+                    width, height = height, width
+            except Exception:
+                pass
+
+        base = _t212_base(environment)
+        try:
+            positions = _fetch_positions(base, secret)
+            instruments = _load_instruments(base, secret)
+        except RuntimeError:
+            raise
+        except Exception as e:
+            logger.error("[StockHeatmap] Trading 212 request failed: %s", e)
+            raise RuntimeError("Trading 212 request failed, please check logs.")
+
+        holdings, account_currency = [], ""
+        for p in positions:
+            if p["market_value"] <= 0:
+                continue
+            meta = instruments.get(p["ticker"], {})
+            account_currency = account_currency or p.get("value_currency", "")
+            holdings.append({
+                "ticker": p["ticker"],
+                "display": _display_ticker(p["ticker"]),
+                "name": p["name"] or meta.get("shortName") or meta.get("name") or "",
+                "current_price": p.get("current_price") or 0.0,
+                "market_value": p["market_value"],
+            })
+
+        if not holdings:
+            return self._message_image(width, height, "No Trading 212 positions found.")
+
+        # Daily change vs the last snapshot from an earlier day, then record
+        # today's prices so tomorrow's render has a reference.
+        history = _load_price_history()
+        had_history = bool(history)
+        today = date.today()
+        lookback = PERIODS[period]["lookback_days"]
+        for h in holdings:
+            h["pct"] = _period_change(history, h["ticker"], h["current_price"],
+                                      today, lookback)
+        _record_snapshot(history, holdings, today.isoformat())
+        _save_price_history(history)
+
+        note = ""
+        if not any(h["pct"] is not None for h in holdings):
+            note = ("Recording prices - daily change from the next update"
+                    if not had_history else "No prior price snapshot yet")
+
+        total_value = sum(h["market_value"] for h in holdings)
+        holdings.sort(key=lambda x: x["market_value"], reverse=True)
+
+        image = Image.new("RGB", (width, height), BG)
+        draw = ImageDraw.Draw(image)
+        self._draw_header(draw, width, title, period, total_value, account_currency, note)
+
+        area_x, area_y = 6, HEADER_H + 6
+        area_w, area_h = width - 12, height - HEADER_H - 12
+
+        # The smallest fifth of holdings collapse into one "OTHERS" tile pinned
+        # bottom-right; the rest are drawn individually, largest first.
+        kept, others = _split_others(holdings)
+        fear_greed = _fetch_fear_greed() if others else None
+        for item, rect in _layout_tiles(kept, others, area_x, area_y, area_w, area_h):
+            if item.get("is_others") and fear_greed:
+                self._draw_others_gauge(draw, rect, item, fear_greed)
+            else:
+                self._draw_tile(draw, rect, item, DEFAULT_CAP)
+
+        return image

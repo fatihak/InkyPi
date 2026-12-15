@@ -1,0 +1,346 @@
+<!--
+  ===================================================================
+  InkyPi Stock Carousel Plugin Settings UI
+  ===================================================================
+  Builds an ordered list of stocks. Each stock has its own time range,
+  chart style (candlestick / line) and optional 50-day / 200-day moving
+  averages. Every scheduled refresh of this plugin instance renders the
+  next stock in the list (wrapping at the end).
+-->
+
+<div class="plugin-settings sc-settings">
+    <div style="padding: 15px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+
+        <h4 style="margin-top: 0; color: #0f172a; font-family: sans-serif;">📈 Stock Carousel</h4>
+        <p style="color: #64748b; font-size: 13px; line-height: 1.5; font-family: sans-serif; margin-bottom: 15px;">
+            Add the stocks you want to cycle through. For each one, search a symbol
+            (FTSE 100, S&amp;P 500, Nasdaq 100, ETFs, indices &amp; commodities, e.g.
+            <em>Vodafone</em>, <em>Microsoft</em>, <em>VWRP</em>), pick a chart range,
+            choose <strong>Candlestick</strong> or <strong>Line</strong>, and optionally
+            switch on the <strong>50-day</strong> (purple) and <strong>200-day</strong>
+            (blue) moving-average lines. Each refresh shows the <strong>next</strong>
+            stock in the list.
+        </p>
+
+        <div id="stockList"></div>
+
+        <button type="button" id="addStockBtn" class="header-button"
+                style="margin-top: 6px; font-family: sans-serif;">+ Add stock</button>
+    </div>
+</div>
+
+<style>
+.sc-row {
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 12px;
+    margin-bottom: 10px;
+    background: #ffffff;
+    font-family: sans-serif;
+}
+.sc-line1 { display: flex; gap: 10px; align-items: flex-start; }
+.sc-ticker-wrap { flex: 1; position: relative; }
+.sc-row input[type="text"] {
+    width: 100%; box-sizing: border-box; padding: 6px;
+    border: 1px solid #cbd5e1; border-radius: 4px;
+}
+.sc-name { flex: 1; }
+.sc-remove {
+    width: 28px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px;
+    background: #f1f5f9; color: #64748b; cursor: pointer; font-size: 13px; line-height: 1;
+}
+.sc-remove:hover { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+
+.sc-optrow {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 10px;
+}
+.sc-optlabel {
+    font-weight: bold; font-size: 11px; color: #64748b; text-transform: uppercase;
+    letter-spacing: 0.04em; margin-right: 2px;
+}
+.sc-pills { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
+.sc-pills label {
+    font-size: 12px; color: #334155; display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 8px; cursor: pointer;
+    user-select: none;
+}
+.sc-pills label:hover { background: #f1f5f9; }
+.sc-pills input { margin: 0; }
+.sc-ma { display: inline-flex; gap: 14px; }
+.sc-ma label {
+    font-size: 12px; color: #334155; display: inline-flex; align-items: center; gap: 5px;
+    cursor: pointer; user-select: none;
+}
+
+.search-dropdown {
+    display: none; position: absolute; top: 100%; left: 0; right: 0;
+    background: #ffffff; border: 1px solid #cbd5e1; border-radius: 0 0 6px 6px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 999; max-height: 220px; overflow-y: auto;
+}
+.search-dropdown div {
+    padding: 8px 12px; font-size: 13px; cursor: pointer; border-bottom: 1px solid #f1f5f9;
+}
+.search-dropdown div:hover { background-color: #f1f5f9; color: #2563eb; }
+.search-dropdown .status-msg { color: #94a3b8; font-style: italic; cursor: default; }
+</style>
+
+<script>
+// Ranges offered per stock: [value sent to the plugin, short label].
+var SC_RANGES = [
+    ["1d", "1D"], ["1w", "1W"], ["1mo", "1M"], ["3mo", "3M"],
+    ["6mo", "6M"], ["ytd", "YTD"], ["max", "Max"]
+];
+var SC_CHARTS = [["candle", "Candlestick"], ["line", "Line"]];
+
+// Small embedded fallback library. Replaced at runtime by the full generated
+// market_map.json when it loads.
+var GLOBAL_MARKET_MAP = [
+    {"s": "VWRP.L", "n": "Vanguard FTSE All-World (Acc)", "e": "LSE ETF"},
+    {"s": "VUAG.L", "n": "Vanguard S&P 500 (Acc)", "e": "LSE ETF"},
+    {"s": "VUKG.L", "n": "Vanguard FTSE 100 (Acc)", "e": "LSE ETF"},
+    {"s": "VOD.L",  "n": "Vodafone Group plc", "e": "FTSE 100"},
+    {"s": "DGE.L",  "n": "Diageo plc", "e": "FTSE 100"},
+    {"s": "RIO.L",  "n": "Rio Tinto plc", "e": "FTSE 100"},
+    {"s": "SHEL.L", "n": "Shell plc", "e": "FTSE 100"},
+    {"s": "BP.L",   "n": "BP plc", "e": "FTSE 100"},
+    {"s": "AZN.L",  "n": "AstraZeneca PLC", "e": "FTSE 100"},
+    {"s": "HSBA.L", "n": "HSBC Holdings plc", "e": "FTSE 100"},
+    {"s": "ULVR.L", "n": "Unilever PLC", "e": "FTSE 100"},
+    {"s": "^GSPC",  "n": "S&P 500 Index", "e": "INDEX"},
+    {"s": "^NDX",   "n": "Nasdaq 100 Index", "e": "INDEX"},
+    {"s": "^FTSE",  "n": "FTSE 100 Index", "e": "INDEX"},
+    {"s": "^STOXX", "n": "STOXX Europe 600 Index", "e": "INDEX"},
+    {"s": "GC=F",   "n": "Gold Futures", "e": "COMMODITY"},
+    {"s": "AAPL",   "n": "Apple Inc.", "e": "NASDAQ 100"},
+    {"s": "MSFT",   "n": "Microsoft Corporation", "e": "NASDAQ 100"},
+    {"s": "NVDA",   "n": "NVIDIA Corporation", "e": "NASDAQ 100"},
+    {"s": "AMZN",   "n": "Amazon.com Inc.", "e": "NASDAQ 100"},
+    {"s": "GOOGL",  "n": "Alphabet Inc.", "e": "NASDAQ 100"},
+    {"s": "META",   "n": "Meta Platforms Inc.", "e": "NASDAQ 100"}
+];
+
+// Values injected by generate_settings_template() for the dev / unsaved flow.
+var SC_STOCK_LAST = {{ stock_last | tojson if stock_last is defined else '{}' }};
+
+var scRowSeq = 0;
+
+function scMakeInput(id, nm, ph, val) {
+    var el = document.createElement('input');
+    el.type = 'text';
+    el.id = id; el.name = nm; el.placeholder = ph;
+    el.autocomplete = 'off';
+    el.value = val || '';
+    return el;
+}
+
+// A group of radio "pills". `chosen` selects one; falls back to the first.
+function scPills(groupName, options, chosen) {
+    var wrap = document.createElement('div');
+    wrap.className = 'sc-pills';
+    var matched = options.some(function (o) { return o[0] === chosen; });
+    options.forEach(function (o, i) {
+        var lbl = document.createElement('label');
+        var rb = document.createElement('input');
+        rb.type = 'radio';
+        rb.name = groupName;
+        rb.value = o[0];
+        if (o[0] === chosen || (!matched && i === 0)) rb.checked = true;
+        lbl.appendChild(rb);
+        lbl.appendChild(document.createTextNode(o[1]));
+        wrap.appendChild(lbl);
+    });
+    return wrap;
+}
+
+function scCheck(nm, text, checked) {
+    var lbl = document.createElement('label');
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.name = nm;
+    cb.value = 'true';
+    cb.checked = !!checked;
+    lbl.appendChild(cb);
+    lbl.appendChild(document.createTextNode(text));
+    return lbl;
+}
+
+function scAddRow(cfg) {
+    cfg = cfg || {};
+    scRowSeq += 1;
+    var n = scRowSeq;
+
+    var row = document.createElement('div');
+    row.className = 'sc-row';
+    row.dataset.seq = n;
+
+    // --- line 1: ticker + name + remove ---
+    var line1 = document.createElement('div');
+    line1.className = 'sc-line1';
+
+    var tickWrap = document.createElement('div');
+    tickWrap.className = 'sc-ticker-wrap';
+    var tick = scMakeInput('ticker_' + n, 'ticker_' + n, 'Type a ticker or company...', cfg.ticker);
+    tick.setAttribute('oninput', "handleFastLookup(this, 'results_" + n + "', 'name_" + n + "')");
+    var dd = document.createElement('div');
+    dd.id = 'results_' + n;
+    dd.className = 'search-dropdown';
+    tickWrap.appendChild(tick);
+    tickWrap.appendChild(dd);
+
+    var nameInput = scMakeInput('name_' + n, 'name_' + n, 'Display name', cfg.name);
+    nameInput.className = 'sc-name';
+
+    var removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'sc-remove';
+    removeBtn.title = 'Remove';
+    removeBtn.textContent = '✕';
+    removeBtn.onclick = function () { row.remove(); };
+
+    line1.appendChild(tickWrap);
+    line1.appendChild(nameInput);
+    line1.appendChild(removeBtn);
+
+    // --- line 2: range ---
+    var rangeRow = document.createElement('div');
+    rangeRow.className = 'sc-optrow';
+    var rl = document.createElement('span');
+    rl.className = 'sc-optlabel';
+    rl.textContent = 'Range';
+    rangeRow.appendChild(rl);
+    rangeRow.appendChild(scPills('range_' + n, SC_RANGES, cfg.range || '1d'));
+
+    // --- line 3: chart style + moving averages ---
+    var optRow = document.createElement('div');
+    optRow.className = 'sc-optrow';
+    var cl = document.createElement('span');
+    cl.className = 'sc-optlabel';
+    cl.textContent = 'Chart';
+    optRow.appendChild(cl);
+    optRow.appendChild(scPills('chart_' + n, SC_CHARTS, cfg.chart || 'candle'));
+
+    var ml = document.createElement('span');
+    ml.className = 'sc-optlabel';
+    ml.textContent = 'Moving avg';
+    optRow.appendChild(ml);
+    var maWrap = document.createElement('div');
+    maWrap.className = 'sc-ma';
+    maWrap.appendChild(scCheck('ma50_' + n, '50-day', cfg.ma50));
+    maWrap.appendChild(scCheck('ma200_' + n, '200-day', cfg.ma200));
+    optRow.appendChild(maWrap);
+
+    row.appendChild(line1);
+    row.appendChild(rangeRow);
+    row.appendChild(optRow);
+    document.getElementById('stockList').appendChild(row);
+}
+
+// Build the row list from whichever source is available.
+function scPopulate() {
+    var src = null;
+
+    if (typeof loadPluginSettings !== 'undefined' && loadPluginSettings &&
+        typeof pluginSettings !== 'undefined' && pluginSettings) {
+        src = pluginSettings;                                   // saved playlist instance
+    } else if (SC_STOCK_LAST && Object.keys(SC_STOCK_LAST).length) {
+        src = SC_STOCK_LAST;                                    // dev "last used"
+    }
+
+    if (src) {
+        var idxs = [];
+        Object.keys(src).forEach(function (k) {
+            var m = k.match(/^ticker_(\d+)$/);
+            if (m) idxs.push(parseInt(m[1], 10));
+        });
+        idxs.sort(function (a, b) { return a - b; });
+        idxs.forEach(function (i) {
+            var sym = (src['ticker_' + i] || '').trim();
+            if (!sym) return;
+            scAddRow({
+                ticker: sym,
+                name: src['name_' + i] || '',
+                range: src['range_' + i] || '1d',
+                chart: src['chart_' + i] || 'candle',
+                ma50: String(src['ma50_' + i]) === 'true',
+                ma200: String(src['ma200_' + i]) === 'true'
+            });
+        });
+    }
+
+    if (document.getElementById('stockList').children.length === 0) {
+        scAddRow({ ticker: 'AAPL',  name: 'Apple Inc.',            range: '1w',  chart: 'candle' });
+        scAddRow({ ticker: 'MSFT',  name: 'Microsoft Corporation', range: '1mo', chart: 'candle', ma50: true, ma200: true });
+        scAddRow({ ticker: '^GSPC', name: 'S&P 500 Index',         range: 'ytd', chart: 'line',   ma200: true });
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    scPopulate();
+    document.getElementById('addStockBtn').onclick = function () {
+        scAddRow({ range: '1d', chart: 'candle' });
+    };
+});
+
+// Load the full generated market map. InkyPi serves plugin files at
+// /images/<plugin_id>/<filename>.
+fetch('/images/stock_carousel/market_map.json')
+    .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+    })
+    .then(function (data) {
+        if (Array.isArray(data) && data.length) {
+            GLOBAL_MARKET_MAP = data;
+            console.log('[StockCarousel] Loaded market map:', data.length, 'symbols');
+        }
+    })
+    .catch(function (err) {
+        console.warn('[StockCarousel] Using embedded fallback map:', err.message);
+    });
+
+function handleFastLookup(inputElem, resultsDivId, nameInputId) {
+    var query = inputElem.value.trim().toLowerCase();
+    var resultsContainer = document.getElementById(resultsDivId);
+
+    if (query.length < 1) {
+        resultsContainer.style.display = 'none';
+        resultsContainer.innerHTML = '';
+        return;
+    }
+
+    var matches = GLOBAL_MARKET_MAP.filter(function (item) {
+        return item.s.toLowerCase().indexOf(query) !== -1 ||
+               item.n.toLowerCase().indexOf(query) !== -1;
+    });
+
+    resultsContainer.style.display = 'block';
+    resultsContainer.innerHTML = '';
+
+    if (matches.length > 0) {
+        matches.slice(0, 8).forEach(function (item) {
+            var el = document.createElement('div');
+            el.innerHTML = '<strong>' + item.s + '</strong> - ' + item.n +
+                           ' <span style="color:#64748b; font-size:11px;">(' + item.e + ')</span>';
+            el.onclick = function () {
+                inputElem.value = item.s;
+                // Picking a result is an explicit choice of company, so always
+                // refresh the display name (even when editing a saved row).
+                var nameInput = document.getElementById(nameInputId);
+                if (nameInput) nameInput.value = item.n;
+                resultsContainer.style.display = 'none';
+            };
+            resultsContainer.appendChild(el);
+        });
+    } else {
+        resultsContainer.innerHTML = '<div class="status-msg">Press Save to use the typed symbol</div>';
+    }
+}
+
+document.addEventListener('click', function (e) {
+    if (!e.target.closest('.sc-settings')) {
+        document.querySelectorAll('.sc-settings .search-dropdown').forEach(function (el) {
+            el.style.display = 'none';
+        });
+    }
+});
+</script>
