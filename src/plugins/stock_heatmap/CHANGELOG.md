@@ -1,5 +1,28 @@
 # Stock Heatmap — Changelog
 
+## 1.6.1
+
+- **1% photo-frame margin** (`FRAME_INSET = 0.01`): the heatmap is drawn on an
+  inner canvas inset 1% of the width/height on every side and pasted centred
+  on a white full-size image, so nothing sits under the frame's bezel. Same
+  approach as `stock_tracker`.
+
+## 1.6.0
+
+- **Pure e-ink colours throughout.** Simulating the 7.3" panels' quantiser
+  showed the muted greens and pale reds dithering into orange/pink/blue speckle
+  (and the near-black header into blue noise). Everything is now drawn in the
+  panel's exact inks (black, white, red `255,0,0`, green `0,255,0`, yellow):
+  - Tiles: solid red/green for big moves; smaller moves are an ordered dot
+    pattern of the same ink + white (`_fill_stippled`), never another colour.
+  - Fear & Greed gauge: orange removed — solid red / dotted red / yellow /
+    dotted green / solid green.
+  - Text pure black or white, not anti-aliased; dotted tiles give it a solid
+    ink halo. The coloured percentage-text gradient was removed.
+  - Header bar pure black with white text.
+  - `_snap_to_inks()` maps the finished image to the ink palette without
+    dithering, so the panel receives only pure inks.
+
 ## 1.5.0
 
 - The invested total moved out of the small grey subtitle into a **large bold

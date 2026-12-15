@@ -41,7 +41,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.5.0"
+__version__ = "1.6.1"
 
 logger = logging.getLogger(__name__)
 
@@ -76,25 +76,30 @@ CURRENCY_SYMBOLS = {
     "CHF": "CHF ", "CAD": "C$", "AUD": "A$", "NZD": "NZ$", "HKD": "HK$",
 }
 
-# --- Day theme: light body + a solid dark header bar, chosen to quantise
-# cleanly onto the 7-colour e-ink palette and to read well in direct light,
-# unlike the original dark body (which the 7.3" Waveshare panel rendered
-# poorly). TILE_NEG is unchanged from the dark theme; TILE_POS was muted
-# down from the dark theme's much brighter "acid" green.
-BG = (255, 255, 255)
-HEADER_BG = (13, 15, 20)          # kept dark: a solid header bar is crisp on e-ink
+# --- E-ink palette ------------------------------------------------------------
+# The 7.3" Waveshare panels only have a handful of pure inks (black, white,
+# red, green, yellow, blue, + orange on the 7-colour ACeP); the driver
+# Floyd-Steinberg-dithers anything else out of them. Muted/pale colours came out
+# as orange/pink/blue speckle, so everything here is drawn in EXACT ink colours:
+# solid fills, or (for lighter shades) an ordered dot pattern of one ink + white
+# (`_fill_stippled`) which the quantiser leaves untouched. Text is drawn without
+# anti-aliasing (`draw.fontmode = "1"`) for the same reason.
+INK_BLACK = (0, 0, 0)
+INK_WHITE = (255, 255, 255)
+INK_RED = (255, 0, 0)
+INK_GREEN = (0, 255, 0)
+INK_YELLOW = (255, 255, 0)
+
+BG = INK_WHITE
+HEADER_BG = INK_BLACK             # solid black header bar
+HEADER_TEXT = INK_WHITE
 # Tiles are white boxes with a black outline by default (flat / no data /
-# OTHERS); a move on the day tints the box from a pale shade up to the full
-# green/red at +-cap. The pale floor means even a 0.1 % move reads as a
-# direction instead of looking like no data.
-TILE_FLAT = (255, 255, 255)       # exactly 0.00 % change
-TILE_UNKNOWN = (255, 255, 255)    # no change data at all
-TILE_OTHERS = (255, 255, 255)     # the grouped "OTHERS" tile
-TILE_OUTLINE = (0, 0, 0)          # every tile's border
-TILE_POS_WEAK = (214, 240, 220)   # smallest gain: pale green
-TILE_POS = (58, 150, 88)          # at +cap  (muted - was a much brighter "acid" green)
-TILE_NEG_WEAK = (250, 214, 214)   # smallest loss: pale red
-TILE_NEG = (220, 40, 40)          # at -cap  (saturated so it quantises to clean red)
+# OTHERS); a move on the day fills the box with red or green ink, from a
+# TILE_MIN_DENSITY dot pattern for a tiny move up to solid ink at +-cap.
+TILE_OTHERS = INK_WHITE           # the grouped "OTHERS" tile
+TILE_OUTLINE = INK_BLACK          # every tile's border
+TILE_MIN_DENSITY = 10 / 16        # ink coverage for the smallest move
+TEXT_WHITE_FROM = 14 / 16         # ink coverage at which tile text flips to white
 DEFAULT_CAP = 6.0                 # % change that maps to full colour saturation
 OTHERS_FRACTION = 0.25            # smallest holdings summing to 25 % of portfolio value are grouped
 
@@ -107,19 +112,26 @@ FG_ZONES = [
     (75.0, "greed", "GREED"),
     (100.01, "extreme greed", "EXTREME GREED"),
 ]
-# Bold, fully saturated zones (all drawn at full strength - the active one is
-# picked out by a thick black outline, not by fading the others) so they map
-# onto the e-ink panel's red / orange / yellow / green inks instead of dithering
-# to mush. Neutral is yellow rather than CNN's grey, which read as "no colour".
+# (ink, coverage) per zone - pure panel inks only (no orange: the user wants
+# red across the board). Fear/greed are a lighter dot pattern of the same ink
+# as their "extreme" neighbour. Neutral is yellow rather than CNN's grey.
 FG_ZONE_COLOURS = {
-    "extreme fear": (200, 0, 0),       # deep red
-    "fear": (245, 110, 0),             # orange
-    "neutral": (240, 200, 0),          # yellow
-    "greed": (60, 180, 40),            # green
-    "extreme greed": (0, 120, 40),     # deep green
+    "extreme fear": (INK_RED, 1.0),
+    "fear": (INK_RED, 0.5),
+    "neutral": (INK_YELLOW, 1.0),
+    "greed": (INK_GREEN, 0.5),
+    "extreme greed": (INK_GREEN, 1.0),
+}
+# Rating caption colour (yellow text would be unreadable on white).
+FG_CAPTION_COLOURS = {
+    "extreme fear": INK_RED, "fear": INK_RED, "neutral": INK_BLACK,
+    "greed": INK_GREEN, "extreme greed": INK_GREEN,
 }
 
 HEADER_H = 62
+# Blank white margin on every side, as a fraction of width/height, so nothing
+# sits under the bezel of the physical photo frame (same as stock_tracker).
+FRAME_INSET = 0.01
 TILE_GAP = 3
 
 _FONT_CACHE = {}
@@ -164,42 +176,59 @@ def _load_font(size, bold=False):
     return font
 
 
-def _blend(a, b, t):
-    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
-
-
-def _change_colour(pct, cap):
-    """White for no data / exactly flat; otherwise pale -> full green (up) or
-    pale -> full red (down), saturating at ``cap`` percent."""
+def _change_fill(pct, cap):
+    """``(ink, coverage)`` for a tile: ``None`` (plain white) for no data or an
+    exactly flat day, else red/green ink from ``TILE_MIN_DENSITY`` coverage up
+    to solid at ``cap`` percent, in 1/16 steps (the dot-pattern resolution)."""
     if pct is None or round(pct, 2) == 0:
-        return TILE_FLAT if pct is not None else TILE_UNKNOWN
+        return None
     t = min(1.0, abs(pct) / cap) if cap else 1.0
-    return _blend(TILE_POS_WEAK, TILE_POS, t) if pct > 0 else _blend(TILE_NEG_WEAK, TILE_NEG, t)
+    density = round((TILE_MIN_DENSITY + (1.0 - TILE_MIN_DENSITY) * t) * 16) / 16
+    return (INK_GREEN if pct > 0 else INK_RED), density
 
 
-# Separate, deliberately dark, gradient for the per-tile percentage/arrow text
-# (TILE_POS/TILE_NEG are tuned for *area* fill and are too bright to read as
-# small text on a light tile - they were being drawn almost unreadably light).
-# Both ends of each gradient stay dark; only how saturated/bold the colour
-# looks changes with the size of the move, mirroring _change_colour's area
-# gradient but for text rather than fill.
-PCT_UP_WEAK = (90, 110, 95)      # small gain: muted, still dark
-PCT_UP_BOLD = (10, 110, 45)      # large gain: deep, saturated green
-PCT_DOWN_WEAK = (118, 90, 90)    # small loss: muted, still dark
-PCT_DOWN_BOLD = (150, 20, 20)    # large loss: deep, saturated red
+def _snap_to_inks(image):
+    """Map every pixel to the nearest exact ink, *without* dithering, so the
+    panel driver's own dithering has nothing left to do (catches any stray
+    anti-aliased pixels, e.g. from text strokes)."""
+    inks = [INK_BLACK, INK_WHITE, INK_RED, INK_GREEN, INK_YELLOW]
+    pal = Image.new("P", (1, 1))
+    flat = [c for ink in inks for c in ink]
+    pal.putpalette(flat + flat[:3] * (256 - len(inks)))
+    return image.quantize(palette=pal, dither=Image.Dither.NONE).convert("RGB")
 
 
-def _pct_text_colour(pct, cap):
-    """Dark green/red for the tile's percentage text, bolder (more saturated)
-    the larger the move - always dark, unlike the brighter TILE_POS/TILE_NEG
-    used for the tile's own fill."""
-    t = max(0.0, min(1.0, abs(pct) / cap)) if cap else 0.0
-    return _blend(PCT_UP_WEAK, PCT_UP_BOLD, t) if pct >= 0 else _blend(PCT_DOWN_WEAK, PCT_DOWN_BOLD, t)
+# 4x4 ordered-dither (Bayer) thresholds: a cell is inked when its value is
+# below coverage * 16, giving an even dot pattern with no stray colours.
+_BAYER4 = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 
 
-def _text_on(fill):
-    lum = 0.299 * fill[0] + 0.587 * fill[1] + 0.114 * fill[2]
-    return (17, 20, 26) if lum > 150 else (244, 244, 244)
+def _fill_stippled(image, bbox, ink, density, shape):
+    """Fill a shape with ``ink`` at ``density`` coverage (1.0 = solid), the
+    rest left white. ``shape(mask_draw, ox, oy)`` draws the shape in 255 on
+    an 'L' mask whose origin is at canvas ``(ox, oy)``. The pattern is aligned
+    to canvas coordinates so neighbouring tiles' dots line up."""
+    x0, y0 = int(math.floor(bbox[0])), int(math.floor(bbox[1]))
+    x1, y1 = int(math.ceil(bbox[2])) + 1, int(math.ceil(bbox[3])) + 1
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return
+    mask = Image.new("L", (w, h), 0)
+    shape(ImageDraw.Draw(mask), x0, y0)
+    level = int(round(density * 16))
+    if level >= 16:
+        fill = Image.new("RGB", (w, h), ink)
+    else:
+        cell = Image.new("RGB", (4, 4), INK_WHITE)
+        for yy in range(4):
+            for xx in range(4):
+                if _BAYER4[(y0 + yy) % 4][(x0 + xx) % 4] < level:
+                    cell.putpixel((xx, yy), ink)
+        fill = Image.new("RGB", (w, h))
+        for ty in range(0, h, 4):
+            for tx in range(0, w, 4):
+                fill.paste(cell, (tx, ty))
+    image.paste(fill, (x0, y0), mask)
 
 
 def _draw_arrow(draw, x, top, size, colour, is_up):
@@ -824,13 +853,13 @@ class StockHeatmap(BasePlugin):
         draw = ImageDraw.Draw(image)
         font = _load_font(22, bold=True)
         tw = draw.textlength(message, font=font)
-        draw.text(((width - tw) / 2, height / 2 - 16), message, font=font, fill=(40, 44, 52))
+        draw.text(((width - tw) / 2, height / 2 - 16), message, font=font, fill=INK_BLACK)
         return image
 
     def _draw_header(self, draw, width, title, period, total_value, currency, note="",
                      show_balance=True):
         draw.rectangle([0, 0, width, HEADER_H], fill=HEADER_BG)
-        draw.text((16, 9), title.upper(), font=_load_font(24, bold=True), fill=(240, 240, 240))
+        draw.text((16, 9), title.upper(), font=_load_font(24, bold=True), fill=HEADER_TEXT)
 
         # Invested total: large, bold, right-aligned, with a small caption
         # under it. Optional (the "Show account value" setting).
@@ -839,14 +868,14 @@ class StockHeatmap(BasePlugin):
             vfont = _load_font(30, bold=True)
             vtxt = _format_value(total_value, currency)
             draw.text((right - draw.textlength(vtxt, font=vfont), 6), vtxt,
-                      font=vfont, fill=(240, 240, 240))
+                      font=vfont, fill=HEADER_TEXT)
             cfont = _load_font(12)
             draw.text((right - draw.textlength("invested", font=cfont), 41), "invested",
-                      font=cfont, fill=(150, 154, 164))
+                      font=cfont, fill=HEADER_TEXT)
 
         bits = [note] if note else [f"{PERIODS[period]['label']} price change"]
         bits.append("as of " + datetime.now().strftime("%d %b %H:%M"))
-        draw.text((17, 40), "   ".join(bits), font=_load_font(13), fill=(150, 154, 164))
+        draw.text((17, 40), "   ".join(bits), font=_load_font(13), fill=HEADER_TEXT)
 
     def _draw_tile(self, draw, rect, item, cap):
         x0, y0, x1, y1 = rect
@@ -860,12 +889,21 @@ class StockHeatmap(BasePlugin):
 
         is_others = item.get("is_others")
         pct = item.get("pct")
-        fill = TILE_OTHERS if is_others else _change_colour(pct, cap)
+        shade = None if is_others else _change_fill(pct, cap)
         radius = 6 if min(tw, th) > 18 else 2
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=fill,
-                               outline=TILE_OUTLINE, width=1)
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=TILE_OTHERS)
+        if shade:
+            _fill_stippled(draw._image, (x0, y0, x1, y1), shade[0], shade[1],
+                           lambda md, ox, oy: md.rounded_rectangle(
+                               [x0 - ox, y0 - oy, x1 - ox, y1 - oy], radius=radius, fill=255))
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, outline=TILE_OUTLINE, width=1)
 
-        colour = _text_on(fill)
+        # Pure black or white only: white once the ink is (nearly) solid.
+        colour = INK_WHITE if (shade and shade[1] >= TEXT_WHITE_FROM) else INK_BLACK
+        # On a dot-pattern fill, halo the text in solid ink so the white dots
+        # don't break up thin strokes.
+        halo = ({"stroke_width": 1, "stroke_fill": shade[0]}
+                if (shade and shade[1] < 1.0) else {})
         disp = item["display"]
 
         # Ticker: shrink to fit the tile, down to a small but still-readable size.
@@ -882,9 +920,7 @@ class StockHeatmap(BasePlugin):
 
         # A change to show (not the OTHERS "N holdings" line, not a no-data
         # white tile) gets a small up/down triangle plus the signed percentage,
-        # in a dark green/red that gets bolder (more saturated, not lighter)
-        # the larger the move - independent of the tile's own fill colour, so
-        # direction still reads even on a tile that is only faintly tinted.
+        # in the same black/white as the ticker (coloured text dithered badly).
         has_change = (not is_others) and (pct is not None)
         pct_txt = None
         if is_others:
@@ -911,10 +947,7 @@ class StockHeatmap(BasePlugin):
                 psize -= 1
                 pfont = _load_font(psize, bold=True)
 
-        # The dark green/red text only works on a light tile; on a strongly
-        # tinted (dark) one it would vanish, so use the ticker's white there.
-        light_fill = colour != (244, 244, 244)
-        pct_colour = _pct_text_colour(pct, cap) if (has_change and light_fill) else colour
+        pct_colour = colour
         arrow_size = max(6, int(psize * 0.7))
         arrow_w = _arrow_w(psize)
 
@@ -929,7 +962,7 @@ class StockHeatmap(BasePlugin):
             block = tsize + gap + psize
             ty = cy - block / 2
             draw.text((cx - draw.textlength(disp, font=tfont) / 2, ty), disp,
-                      font=tfont, fill=colour)
+                      font=tfont, fill=colour, **halo)
 
             pct_w = draw.textlength(pct_txt, font=pfont)
             line_x = cx - (arrow_w + pct_w) / 2
@@ -938,10 +971,10 @@ class StockHeatmap(BasePlugin):
                 _draw_arrow(draw, line_x, pct_y + (psize - arrow_size) / 2,
                             arrow_size, pct_colour, pct >= 0)
                 line_x += arrow_w
-            draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour)
+            draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour, **halo)
         elif show_ticker:
             draw.text((cx - draw.textlength(disp, font=tfont) / 2, cy - tsize / 2), disp,
-                      font=tfont, fill=colour)
+                      font=tfont, fill=colour, **halo)
 
     def _draw_others_gauge(self, draw, rect, item, fg):
         """Render the OTHERS tile as a CNN-style Fear & Greed half-donut gauge.
@@ -986,9 +1019,9 @@ class StockHeatmap(BasePlugin):
         count_font = _load_font(10)
         count_txt = f"{item.get('count', 0)} holdings"
         draw.text((cx - draw.textlength("OTHERS", font=label_font) / 2, by0),
-                  "OTHERS", font=label_font, fill=(34, 38, 46))
+                  "OTHERS", font=label_font, fill=INK_BLACK)
         draw.text((cx - draw.textlength(count_txt, font=count_font) / 2, by0 + 14),
-                  count_txt, font=count_font, fill=(100, 104, 114))
+                  count_txt, font=count_font, fill=INK_BLACK)
 
         # --- half-donut gauge -------------------------------------------- #
         cy = by0 + top_h + r_out                 # centre sits on the flat edge
@@ -997,17 +1030,22 @@ class StockHeatmap(BasePlugin):
         def _ang(v):                              # 0 -> 180deg (W), 100 -> 360deg (E)
             return 180.0 + 1.8 * max(0.0, min(100.0, v))
 
+        # Each zone is a band wedge (outer slice minus the inner circle) with a
+        # 2 px white gap to its neighbours; no rim on the active zone - the
+        # needle and the coloured rating caption already say which it is.
+        gbox = (cx - r_out, cy - r_out, cx + r_out, cy + r_out)
         lo = 0.0
         for hi, key, _ in FG_ZONES:
             hi_c = min(hi, 100.0)
-            base = FG_ZONE_COLOURS[key]
-            draw.pieslice([cx - r_out, cy - r_out, cx + r_out, cy + r_out],
-                          _ang(lo), _ang(hi_c), fill=base, outline=TILE_OTHERS, width=2)
+            ink, density = FG_ZONE_COLOURS[key]
+
+            def _band(md, ox, oy, a0=_ang(lo), a1=_ang(hi_c)):
+                md.pieslice([cx - r_out - ox, cy - r_out - oy, cx + r_out - ox, cy + r_out - oy],
+                            a0, a1, fill=255, outline=0, width=2)
+                md.ellipse([cx - r_in - ox, cy - r_in - oy, cx + r_in - ox, cy + r_in - oy],
+                           fill=0)
+            _fill_stippled(draw._image, gbox, ink, density, _band)
             lo = hi_c
-        # carve the centre out to leave a band (no rim on the active zone -
-        # the needle and the coloured rating caption already say which it is)
-        draw.pieslice([cx - r_in, cy - r_in, cx + r_in, cy + r_in], 180, 360,
-                      fill=TILE_OTHERS)
 
         # needle
         rad = math.radians(_ang(value))
@@ -1016,19 +1054,17 @@ class StockHeatmap(BasePlugin):
         bh_ = 4.5
         b1 = (cx + bh_ * math.cos(perp), cy + bh_ * math.sin(perp))
         b2 = (cx - bh_ * math.cos(perp), cy - bh_ * math.sin(perp))
-        draw.polygon([b1, tip, b2], fill=(32, 36, 44))
+        draw.polygon([b1, tip, b2], fill=INK_BLACK)
 
         # hub + numeric score
         draw.ellipse([cx - r_hub, cy - r_hub, cx + r_hub, cy + r_hub],
-                     fill=(28, 32, 40), outline=(92, 98, 112))
+                     fill=INK_BLACK)
         nsize = int(min(r_hub * 1.3, 20))
         draw.text((cx, cy), str(int(round(value))), font=_load_font(nsize, bold=True),
-                  fill=(240, 241, 246), anchor="mm")
+                  fill=INK_WHITE, anchor="mm")
 
         # rating caption, centred in the gap between the hub and the bottom edge
-        # - deepened toward black (not lightened) so it stays legible on the
-        # light TILE_OTHERS background behind it.
-        rate_col = _blend(FG_ZONE_COLOURS[rating], (0, 0, 0), 0.35)
+        rate_col = FG_CAPTION_COLOURS[rating]
         csize = 11
         cfont = _load_font(csize, bold=True)
         while csize > 7 and draw.textlength(caption, font=cfont) > bw:
@@ -1128,8 +1164,15 @@ class StockHeatmap(BasePlugin):
         total_value = sum(h["market_value"] for h in holdings)
         holdings.sort(key=lambda x: x["market_value"], reverse=True)
 
+        # Draw on an inner canvas inset FRAME_INSET on every side, then paste it
+        # centred onto a white full-size image (photo-frame margin).
+        full_w, full_h = width, height
+        mx, my = round(full_w * FRAME_INSET), round(full_h * FRAME_INSET)
+        width, height = full_w - 2 * mx, full_h - 2 * my
+
         image = Image.new("RGB", (width, height), BG)
         draw = ImageDraw.Draw(image)
+        draw.fontmode = "1"   # no anti-aliased grey edges for the panel to dither
         self._draw_header(draw, width, title, period, total_value, account_currency, note,
                           show_balance)
 
@@ -1146,4 +1189,6 @@ class StockHeatmap(BasePlugin):
             else:
                 self._draw_tile(draw, rect, item, DEFAULT_CAP)
 
-        return image
+        framed = Image.new("RGB", (full_w, full_h), INK_WHITE)
+        framed.paste(image, (mx, my))
+        return _snap_to_inks(framed)
