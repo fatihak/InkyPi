@@ -1,5 +1,44 @@
 # Stock Heatmap — Changelog
 
+## 1.4.3
+
+- Ticker labels are one point smaller on every tile: `_draw_tile` drops
+  `tsize` by 1 after the shrink-to-fit loop (floor still 6 px).
+
+## 1.4.2
+
+- Removed the black rim on the Fear & Greed gauge's active zone; the needle
+  and the coloured rating caption show the current zone.
+
+## 1.4.1
+
+- **Bolder Fear & Greed gauge.** Zone colours are now fully saturated
+  red / orange / yellow / green / deep green (`FG_ZONE_COLOURS`; neutral is
+  yellow instead of grey). Every wedge is drawn at full strength with a thin
+  white gap between them - inactive zones are no longer faded 32% toward the
+  tile background - and the active zone is marked by a 4 px black rim
+  instead.
+
+## 1.4.0
+
+- **No more blank first run.** Holdings with no usable local snapshot (first
+  install, a new position, a >5-day gap) now get their last-session change
+  from **Yahoo Finance** (`_bootstrap_from_yahoo`, plain `requests` against
+  Yahoo's public chart endpoint - no new dependency). The T212 ticker is mapped
+  to a Yahoo symbol (`_yahoo_symbol`), with an ISIN-search fallback. The
+  percentage is Yahoo's own price vs previous close (same units, so GBp/GBP
+  can't skew it); the plugin then seeds `price_history.json` with
+  `T212 price / (1 + pct)` under yesterday's date, so later renders compare
+  Trading 212 prices only and Yahoo isn't called again. Lookups run on 8
+  threads (~4 s for 155 holdings); misses are not retried the same day. The
+  header shows *Initial change via Yahoo Finance* on that render.
+- **New tile style.** The grey default tile is gone: no-data / flat / OTHERS
+  tiles are **white with a black outline**, and every tile is outlined. Up and
+  down tiles tint from a pale green/red (`TILE_POS_WEAK` / `TILE_NEG_WEAK`, so
+  even a 0.1% move shows its direction) to full `TILE_POS` / `TILE_NEG` at
+  ±6%. On a strongly tinted (dark) tile the percentage + arrow now use the
+  white ticker colour, since the dark green/red text vanished there.
+
 ## 1.3.2
 
 - The percentage now **shrinks to fit** instead of being one fixed size that

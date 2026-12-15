@@ -2,8 +2,8 @@
 
 Renders a Trading 212 portfolio as a proportional treemap on the e-ink display:
 each holding is a tile whose **area** is the position's share of total invested
-value and whose **colour** is its price change over a chosen period (green up,
-red down, light-neutral flat). Each tile's percentage is also drawn as a small
+value and whose **colour** is its daily price change (pale -> strong green up,
+pale -> strong red down, white with a black outline when flat or no data). Each tile's percentage is also drawn as a small
 up/down triangle plus the signed change, in green or red so direction reads at
 a glance even where the tile's own colour is only faintly tinted.
 
@@ -18,8 +18,11 @@ Data sources
 * **Local price history** (``price_history.json`` in this folder) - the plugin
   records every holding's ``currentPrice`` on each render, keyed by date. The
   daily change is that price versus the most recent snapshot from an earlier
-  day. This uses Trading 212's own prices (so it matches the app) and needs no
-  second data source, but the first render has no prior day to compare against.
+  day. This uses Trading 212's own prices, so it matches the app.
+* **Yahoo Finance** (bootstrap only) - a holding with no usable prior snapshot
+  (first render, new position, stale gap) gets its last-session change from
+  Yahoo's public chart endpoint, and an equivalent "yesterday" price is seeded
+  into the local history so Trading 212 prices take over from the next render.
 
 The API key is stored in the repo-root ``.env`` as ``STOCK_HEATMAP_SECRET`` and
 is entered through the InkyPi **API Keys** page.
@@ -38,7 +41,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.3.2"
+__version__ = "1.4.3"
 
 logger = logging.getLogger(__name__)
 
@@ -80,11 +83,18 @@ CURRENCY_SYMBOLS = {
 # down from the dark theme's much brighter "acid" green.
 BG = (255, 255, 255)
 HEADER_BG = (13, 15, 20)          # kept dark: a solid header bar is crisp on e-ink
-TILE_FLAT = (222, 224, 228)       # ~0 % change
+# Tiles are white boxes with a black outline by default (flat / no data /
+# OTHERS); a move on the day tints the box from a pale shade up to the full
+# green/red at +-cap. The pale floor means even a 0.1 % move reads as a
+# direction instead of looking like no data.
+TILE_FLAT = (255, 255, 255)       # exactly 0.00 % change
+TILE_UNKNOWN = (255, 255, 255)    # no change data at all
+TILE_OTHERS = (255, 255, 255)     # the grouped "OTHERS" tile
+TILE_OUTLINE = (0, 0, 0)          # every tile's border
+TILE_POS_WEAK = (214, 240, 220)   # smallest gain: pale green
 TILE_POS = (58, 150, 88)          # at +cap  (muted - was a much brighter "acid" green)
+TILE_NEG_WEAK = (250, 214, 214)   # smallest loss: pale red
 TILE_NEG = (220, 40, 40)          # at -cap  (saturated so it quantises to clean red)
-TILE_UNKNOWN = (233, 234, 237)    # no change data at all
-TILE_OTHERS = (227, 229, 233)     # the grouped "OTHERS" tile
 DEFAULT_CAP = 6.0                 # % change that maps to full colour saturation
 OTHERS_FRACTION = 0.25            # smallest holdings summing to 25 % of portfolio value are grouped
 
@@ -97,13 +107,16 @@ FG_ZONES = [
     (75.0, "greed", "GREED"),
     (100.01, "extreme greed", "EXTREME GREED"),
 ]
-# Saturated on purpose so the wedges quantise to clean red / green on e-ink.
+# Bold, fully saturated zones (all drawn at full strength - the active one is
+# picked out by a thick black outline, not by fading the others) so they map
+# onto the e-ink panel's red / orange / yellow / green inks instead of dithering
+# to mush. Neutral is yellow rather than CNN's grey, which read as "no colour".
 FG_ZONE_COLOURS = {
-    "extreme fear": (220, 33, 33),     # deep red
-    "fear": (196, 58, 52),            # red
-    "neutral": (78, 84, 96),          # grey (unchanged)
-    "greed": (34, 150, 72),           # green
-    "extreme greed": (28, 192, 84),    # deep green
+    "extreme fear": (200, 0, 0),       # deep red
+    "fear": (245, 110, 0),             # orange
+    "neutral": (240, 200, 0),          # yellow
+    "greed": (60, 180, 40),            # green
+    "extreme greed": (0, 120, 40),     # deep green
 }
 
 HEADER_H = 62
@@ -156,11 +169,12 @@ def _blend(a, b, t):
 
 
 def _change_colour(pct, cap):
-    """Flat -> green for positive change, flat -> red for negative; ``None`` grey."""
-    if pct is None:
-        return TILE_UNKNOWN
-    t = max(-1.0, min(1.0, pct / cap)) if cap else 0.0
-    return _blend(TILE_FLAT, TILE_POS, t) if t >= 0 else _blend(TILE_FLAT, TILE_NEG, -t)
+    """White for no data / exactly flat; otherwise pale -> full green (up) or
+    pale -> full red (down), saturating at ``cap`` percent."""
+    if pct is None or round(pct, 2) == 0:
+        return TILE_FLAT if pct is not None else TILE_UNKNOWN
+    t = min(1.0, abs(pct) / cap) if cap else 1.0
+    return _blend(TILE_POS_WEAK, TILE_POS, t) if pct > 0 else _blend(TILE_NEG_WEAK, TILE_NEG, t)
 
 
 # Separate, deliberately dark, gradient for the per-tile percentage/arrow text
@@ -463,6 +477,131 @@ def _period_change(history, ticker, current_price, today, lookback_days=1):
 
 
 # --------------------------------------------------------------------------- #
+# Yahoo Finance bootstrap  (only for holdings with no usable local snapshot)
+# --------------------------------------------------------------------------- #
+
+YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
+YAHOO_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
+YAHOO_HEADERS = {"User-Agent": "Mozilla/5.0 (InkyPi-StockHeatmap)"}
+YAHOO_WORKERS = 8
+YAHOO_TIMEOUT = 8
+# Trading 212's trailing lowercase exchange letter -> Yahoo symbol suffix.
+T212_EXCHANGE_SUFFIX = {
+    "l": ".L", "d": ".DE", "p": ".PA", "a": ".AS", "e": ".MC", "m": ".MI",
+    "s": ".SW", "b": ".BR",
+}
+# Tickers Yahoo couldn't resolve today - not retried until the date changes,
+# so a holding Yahoo doesn't know about can't slow down every render.
+_YAHOO_MISSES = {"date": None, "tickers": set()}
+
+
+def _yahoo_symbol(t212_ticker):
+    """Best-guess Yahoo symbol for a Trading 212 ticker, or ``None``:
+    ``AAPL_US_EQ`` -> ``AAPL``, ``AZNl_EQ`` -> ``AZN.L``, ``RHMd_EQ`` -> ``RHM.DE``,
+    ``MOG/B_US_EQ`` -> ``MOG-B``, ``SHOP_CA_EQ`` -> ``SHOP.TO``."""
+    if not t212_ticker or "_" not in t212_ticker:
+        return None
+    base, rest = t212_ticker.split("_", 1)
+    rest = rest.lstrip("_")                  # T212 sometimes has "AVAV__US_EQ"
+    if rest == "US_EQ":
+        sym, suffix = base, ""
+    elif rest == "CA_EQ":
+        sym, suffix = base, ".TO"
+    elif rest == "EQ" and base and base[-1] in T212_EXCHANGE_SUFFIX:
+        sym, suffix = base[:-1], T212_EXCHANGE_SUFFIX[base[-1]]
+    else:
+        return None
+    sym = sym.replace("/", "-").replace(".", "-").upper()
+    return (sym + suffix) if sym else None
+
+
+def _yahoo_day_change(symbol):
+    """Last session's % change from Yahoo's own price vs previous close (both
+    in Yahoo's units, so GBp/GBP etc. can't skew it), or ``None``."""
+    resp = requests.get(YAHOO_CHART_URL.format(symbol),
+                        params={"range": "1d", "interval": "1d"},
+                        headers=YAHOO_HEADERS, timeout=YAHOO_TIMEOUT)
+    if not resp.ok:
+        return None
+    result = (resp.json().get("chart") or {}).get("result") or []
+    meta = result[0].get("meta", {}) if result else {}
+    price = meta.get("regularMarketPrice")
+    prev = meta.get("chartPreviousClose") or meta.get("previousClose")
+    if not price or not prev or prev <= 0:
+        return None
+    return (float(price) - float(prev)) / float(prev) * 100.0
+
+
+def _yahoo_symbol_for_isin(isin):
+    resp = requests.get(YAHOO_SEARCH_URL,
+                        params={"q": isin, "quotesCount": 1, "newsCount": 0},
+                        headers=YAHOO_HEADERS, timeout=YAHOO_TIMEOUT)
+    if not resp.ok:
+        return None
+    quotes = resp.json().get("quotes") or []
+    return quotes[0].get("symbol") if quotes else None
+
+
+def _yahoo_lookup(holding):
+    """``(ticker, pct)`` for one holding; ``pct`` is ``None`` on any failure."""
+    ticker = holding["ticker"]
+    try:
+        sym = _yahoo_symbol(ticker)
+        pct = _yahoo_day_change(sym) if sym else None
+        if pct is None and holding.get("isin"):
+            alt = _yahoo_symbol_for_isin(holding["isin"])
+            if alt and alt != sym:
+                pct = _yahoo_day_change(alt)
+        return ticker, pct
+    except Exception as e:
+        logger.debug("[StockHeatmap] Yahoo lookup failed for %s: %s", ticker, e)
+        return ticker, None
+
+
+def _bootstrap_from_yahoo(history, holdings, today):
+    """Fill in the daily change for holdings that have no usable local
+    snapshot (first run, a new position, a stale gap) from Yahoo Finance.
+
+    Yahoo is used only for the *percentage*; the reference stored is derived
+    from Trading 212's own current price (``current / (1 + pct)``) and written
+    under yesterday's date, so later renders keep comparing Trading 212 prices
+    with Trading 212 prices and Yahoo is not asked again. Returns the number of
+    holdings filled. Never raises.
+    """
+    if _YAHOO_MISSES["date"] != today:
+        _YAHOO_MISSES["date"], _YAHOO_MISSES["tickers"] = today, set()
+    todo = [h for h in holdings
+            if h.get("pct") is None and h.get("current_price")
+            and h["ticker"] not in _YAHOO_MISSES["tickers"]]
+    if not todo:
+        return 0
+
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        with ThreadPoolExecutor(max_workers=YAHOO_WORKERS) as pool:
+            results = dict(pool.map(_yahoo_lookup, todo))
+    except Exception as e:
+        logger.warning("[StockHeatmap] Yahoo bootstrap failed: %s", e)
+        return 0
+
+    yesterday = date.fromordinal(today.toordinal() - 1).isoformat()
+    seed = history.setdefault(yesterday, {})
+    filled = 0
+    for h in todo:
+        pct = results.get(h["ticker"])
+        if pct is None or abs(pct) > MAX_PLAUSIBLE_DAILY_PCT:
+            _YAHOO_MISSES["tickers"].add(h["ticker"])
+            continue
+        h["pct"] = pct
+        seed[h["ticker"]] = h["current_price"] / (1.0 + pct / 100.0)
+        filled += 1
+    if not seed:
+        history.pop(yesterday, None)
+    logger.info("[StockHeatmap] Yahoo bootstrap: %d of %d holdings filled", filled, len(todo))
+    return filled
+
+
+# --------------------------------------------------------------------------- #
 # Squarified treemap  (port of the canonical `squarify` algorithm,
 # Bruls, Huizing & van Wijk 2000)
 # --------------------------------------------------------------------------- #
@@ -711,7 +850,8 @@ class StockHeatmap(BasePlugin):
         pct = item.get("pct")
         fill = TILE_OTHERS if is_others else _change_colour(pct, cap)
         radius = 6 if min(tw, th) > 18 else 2
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=fill)
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=fill,
+                               outline=TILE_OUTLINE, width=1)
 
         colour = _text_on(fill)
         disp = item["display"]
@@ -722,10 +862,14 @@ class StockHeatmap(BasePlugin):
         while tsize > 6 and draw.textlength(disp, font=tfont) > tw - 4:
             tsize -= 1
             tfont = _load_font(tsize, bold=True)
+        # One point below the fitted size, across the board (user preference).
+        if tsize > 6:
+            tsize -= 1
+            tfont = _load_font(tsize, bold=True)
         show_ticker = th >= 9 and draw.textlength(disp, font=tfont) <= tw - 3
 
         # A change to show (not the OTHERS "N holdings" line, not a no-data
-        # grey tile) gets a small up/down triangle plus the signed percentage,
+        # white tile) gets a small up/down triangle plus the signed percentage,
         # in a dark green/red that gets bolder (more saturated, not lighter)
         # the larger the move - independent of the tile's own fill colour, so
         # direction still reads even on a tile that is only faintly tinted.
@@ -745,7 +889,7 @@ class StockHeatmap(BasePlugin):
         # actually needs. Without this, a single size computed from th/tw
         # fractions either fits every tile that size would allow or shows
         # nothing at all - so a tile with genuinely valid data (anything
-        # coloured, since a grey tile already means no data) could end up
+        # coloured, since a white tile already means no data) could end up
         # hiding its percentage purely because it's a little smaller than its
         # greener neighbour, not because the data is missing.
         psize = int(max(6, min(17, th * 0.22, tw * 0.28)))
@@ -755,7 +899,10 @@ class StockHeatmap(BasePlugin):
                 psize -= 1
                 pfont = _load_font(psize, bold=True)
 
-        pct_colour = _pct_text_colour(pct, cap) if has_change else colour
+        # The dark green/red text only works on a light tile; on a strongly
+        # tinted (dark) one it would vanish, so use the ticker's white there.
+        light_fill = colour != (244, 244, 244)
+        pct_colour = _pct_text_colour(pct, cap) if (has_change and light_fill) else colour
         arrow_size = max(6, int(psize * 0.7))
         arrow_w = _arrow_w(psize)
 
@@ -819,7 +966,8 @@ class StockHeatmap(BasePlugin):
             return self._draw_tile(draw, rect, item, DEFAULT_CAP)
 
         radius = 6 if min(w, h) > 18 else 2
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=TILE_OTHERS)
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=TILE_OTHERS,
+                               outline=TILE_OUTLINE, width=1)
 
         # --- kept from the old OTHERS tile: label + grouped holdings count ---
         label_font = _load_font(13, bold=True)
@@ -837,23 +985,17 @@ class StockHeatmap(BasePlugin):
         def _ang(v):                              # 0 -> 180deg (W), 100 -> 360deg (E)
             return 180.0 + 1.8 * max(0.0, min(100.0, v))
 
-        lo, active_bounds = 0.0, (0.0, 100.0)
+        lo = 0.0
         for hi, key, _ in FG_ZONES:
             hi_c = min(hi, 100.0)
             base = FG_ZONE_COLOURS[key]
-            fill = base if key == rating else _blend(base, TILE_OTHERS, 0.32)
             draw.pieslice([cx - r_out, cy - r_out, cx + r_out, cy + r_out],
-                          _ang(lo), _ang(hi_c), fill=fill)
-            if key == rating:
-                active_bounds = (lo, hi_c)
+                          _ang(lo), _ang(hi_c), fill=base, outline=TILE_OTHERS, width=2)
             lo = hi_c
-        # carve the centre out to leave a band
+        # carve the centre out to leave a band (no rim on the active zone -
+        # the needle and the coloured rating caption already say which it is)
         draw.pieslice([cx - r_in, cy - r_in, cx + r_in, cy + r_in], 180, 360,
                       fill=TILE_OTHERS)
-        # trace the active zone's outer edge so it reads as selected
-        draw.arc([cx - r_out, cy - r_out, cx + r_out, cy + r_out],
-                 _ang(active_bounds[0]), _ang(active_bounds[1]),
-                 fill=(40, 44, 52), width=2)
 
         # needle
         rad = math.radians(_ang(value))
@@ -938,6 +1080,7 @@ class StockHeatmap(BasePlugin):
                 "ticker": p["ticker"],
                 "display": _display_ticker(p["ticker"]),
                 "name": p["name"] or meta.get("shortName") or meta.get("name") or "",
+                "isin": p.get("isin") or meta.get("isin") or "",
                 "current_price": p.get("current_price") or 0.0,
                 "market_value": p["market_value"],
             })
@@ -954,6 +1097,9 @@ class StockHeatmap(BasePlugin):
         for h in holdings:
             h["pct"] = _period_change(history, h["ticker"], h["current_price"],
                                       today, lookback)
+        # Anything with no usable local reference (first boot, a new position,
+        # a stale gap) is filled from Yahoo Finance so the map isn't blank.
+        from_yahoo = _bootstrap_from_yahoo(history, holdings, today)
         _record_snapshot(history, holdings, today.isoformat())
         _save_price_history(history)
 
@@ -961,6 +1107,8 @@ class StockHeatmap(BasePlugin):
         if not any(h["pct"] is not None for h in holdings):
             note = ("Recording prices - daily change from the next update"
                     if not had_history else "No prior price snapshot yet")
+        elif from_yahoo:
+            note = "Initial change via Yahoo Finance"
 
         total_value = sum(h["market_value"] for h in holdings)
         holdings.sort(key=lambda x: x["market_value"], reverse=True)

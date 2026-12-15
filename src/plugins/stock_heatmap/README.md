@@ -5,8 +5,10 @@ heatmap: every open position is a tile, sized by how much of your invested value
 it represents and coloured by its **daily** price change.
 
 - **Green** tile — the holding is up on the day.
-- **Red** tile — the holding is down.
-- **Light / neutral** tile — roughly flat. Colour gets stronger toward ±6 %.
+- **Red** tile — the holding is down. Both start as a pale tint for a tiny move
+  and get stronger toward ±6 %.
+- **White** tile (black outline) — no change data yet, or exactly flat. Every
+  tile has a thin black outline.
 - Each position is a tile. Larger tiles show the ticker and the percentage
   change — the change is also marked with a small up/down triangle, in a dark
   green or red that gets bolder the bigger the move (small moves stay muted),
@@ -15,7 +17,9 @@ it represents and coloured by its **daily** price change.
 - The smallest holdings that together make up 25% of your portfolio's value are
   grouped into a single **OTHERS** tile pinned to the bottom-right corner. That
   tile also shows the **CNN Fear & Greed Index** as a half-dial gauge (the
-  "OTHERS" label and holding count stay above it). The gauge needs the optional
+  "OTHERS" label and holding count stay above it): red (extreme fear) →
+  orange → yellow (neutral) → green → deep green (extreme greed); the needle points at the current
+  score. The gauge needs the optional
   `fear-and-greed` package and internet access; without either, the tile just
   shows the holding count as before.
 
@@ -63,20 +67,30 @@ Keys are environment-specific: generate the key while the app is in the same mod
   records each holding's live `currentPrice` to `price_history.json` in this
   folder, keyed by date. The daily change is the current price versus the most
   recent snapshot from an earlier day. Because these are Trading 212's own
-  prices, the figure matches the app — no second data source, no ticker mapping.
+  prices, the figure matches the app.
+- **First-run fill-in from Yahoo Finance** — a holding with no usable earlier
+  snapshot (first install, a newly opened position, or a gap of more than 5
+  days) gets its last-session change from Yahoo Finance instead of showing
+  blank. The Trading 212 ticker is mapped to a Yahoo symbol (`AAPL_US_EQ` →
+  `AAPL`, `AZNl_EQ` → `AZN.L`, `RHMd_EQ` → `RHM.DE`…), falling back to an ISIN
+  search. The plugin then stores an equivalent "yesterday" price in
+  `price_history.json`, so later updates go back to comparing Trading 212's own
+  prices and Yahoo isn't asked again. The header says *Initial change via Yahoo
+  Finance* on the render where this happened. Holdings Yahoo doesn't know
+  (delisted, unusual listings) stay white and aren't retried until the next day.
 
 ### How the daily change is measured
 
-- **The first update after install shows no percentages** (there is no earlier
-  day to compare against) — the header says *Recording prices*. From the next
-  update onward the change fills in.
+- **The first update after install** fills in from Yahoo Finance (above). If
+  Yahoo can't be reached either, it shows no percentages and the header says
+  *Recording prices*; from the next day's update onward the change fills in.
 - The "earlier day" is whenever the plugin last ran on a previous calendar day.
   Run it roughly once a day (or on a schedule) and the daily change is close to
   close-to-close. If it hasn't run for more than 5 days the reference is
   considered stale and that tile shows no percentage until a fresh baseline
   builds up.
-- A position opened today has no prior snapshot, so it shows no percentage until
-  the next update.
+- A position opened today has no prior snapshot, so it uses Yahoo's figure
+  (or shows no percentage if Yahoo has none) until the next day.
 - A change bigger than 50% in a single day is treated as bad data (most often
   a stock split - the recorded price history isn't split-adjusted) rather
   than shown, so that tile shows no percentage until a fresh baseline builds.
