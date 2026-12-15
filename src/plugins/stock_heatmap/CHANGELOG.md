@@ -1,5 +1,12 @@
 # Stock Heatmap — Changelog
 
+## 1.8.1
+
+- **Less speckly.** Ink coverage band raised from 35-85% to 72-96%, and the
+  grain noise lowered (48 → 16). Mid coverages (~40-70%) are where the grain
+  looks noisiest; above ~75% it reads as a colour with a light sprinkle. The
+  gradient (bigger move = greener / redder) and the slight dulling are kept.
+
 ## 1.8.0
 
 - **Graded colours are back, without the checkerboard.** The bigger the move,

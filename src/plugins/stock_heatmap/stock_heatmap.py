@@ -43,7 +43,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.8.0"
+__version__ = "1.8.1"
 
 logger = logging.getLogger(__name__)
 
@@ -104,10 +104,13 @@ HEADER_TEXT = INK_WHITE
 TILE_OTHERS = INK_WHITE           # the grouped "OTHERS" tile
 TILE_OUTLINE = INK_BLACK          # every tile's border
 TILE_TEXT = INK_BLACK
-TILE_MIN_COVER = 0.35             # ink coverage for the smallest move
-TILE_MAX_COVER = 0.85             # ink coverage at +-cap (dulled, not solid)
+TILE_MIN_COVER = 0.72             # ink coverage for the smallest move
+TILE_MAX_COVER = 0.96             # ink coverage at +-cap (just short of solid)
 DEFAULT_CAP = 6.0                 # % change that maps to TILE_MAX_COVER
-GRAIN_NOISE = 48                  # +- grey levels of noise that break up dither regularity
+GRAIN_NOISE = 16                  # +- grey levels of noise that break up dither regularity
+# Coverage is kept in the 72-96% band on purpose: around 40-70% half the
+# pixels are white and the grain reads as speckle; from ~75% up it reads as a
+# colour with a light sprinkle (compared on a coverage x noise test sheet).
 OTHERS_FRACTION = 0.25            # smallest holdings summing to 25 % of portfolio value are grouped
 
 # --- CNN Fear & Greed gauge (drawn inside the OTHERS tile) --------------------
@@ -124,9 +127,9 @@ FG_ZONES = [
 # the board). Neutral is yellow rather than CNN's grey.
 FG_ZONE_COLOURS = {
     "extreme fear": (INK_RED, TILE_MAX_COVER),
-    "fear": (INK_RED, 0.45),
+    "fear": (INK_RED, TILE_MIN_COVER),
     "neutral": (INK_YELLOW, TILE_MAX_COVER),
-    "greed": (INK_GREEN, 0.45),
+    "greed": (INK_GREEN, TILE_MIN_COVER),
     "extreme greed": (INK_GREEN, TILE_MAX_COVER),
 }
 # Rating caption colour (yellow text would be unreadable on white).
