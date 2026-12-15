@@ -8,15 +8,23 @@
   matching `stock_tracker`/`stock_carousel`); `TILE_POS`/`TILE_NEG` (the
   green/red change colours) are unchanged, since they were already chosen
   to quantise cleanly on either body.
-- Each tile's percentage now has an **up/down triangle plus the signed
-  change in green/red**, drawn independent of the tile's own fill colour -
-  so direction still reads clearly even on a tile that is only faintly
-  tinted (and stays legible via an outline even on a tile near the ±6% cap,
-  where the tile's own fill is close to the same green/red). Only shown
-  when a real daily change is available - not for the "N holdings" OTHERS
-  line or a grey no-data tile. The Fear & Greed gauge's own colours (label,
-  needle, active-zone outline, rating caption) were also updated for the
-  new light background.
+- Each tile's percentage now has a small **up/down triangle plus the signed
+  change**, drawn independent of the tile's own fill colour so direction
+  still reads clearly even on a tile that is only faintly tinted. The
+  colour is a **dark green/red gradient that gets bolder (more saturated,
+  not lighter) the larger the move** - always dark and readable against
+  both a light tile and a saturated green/red one, rather than the
+  brighter `TILE_POS`/`TILE_NEG` used for the tile's own area fill (an
+  early version of this reused those area colours for the text and relied
+  on a stroke outline for contrast - at this font size the outline
+  overwhelmed the fill on most tiles, making the percentage unreadable on
+  all but the largest few; this was dropped in favour of the dedicated,
+  always-dark text gradient). Only shown when a real daily change is
+  available - not for the "N holdings" OTHERS line or a grey no-data tile.
+  The arrow and percentage are also sized smaller than the first pass, so
+  they fit on many more tiles. The Fear & Greed gauge's own colours (label,
+  needle, active-zone outline, rating caption) were updated for the new
+  light background.
 
 ## 1.1.0
 

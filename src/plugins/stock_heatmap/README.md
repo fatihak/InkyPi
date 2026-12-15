@@ -8,9 +8,10 @@ it represents and coloured by its **daily** price change.
 - **Red** tile — the holding is down.
 - **Light / neutral** tile — roughly flat. Colour gets stronger toward ±6 %.
 - Each position is a tile. Larger tiles show the ticker and the percentage
-  change — the change is also marked with an up/down triangle and shown in
-  green or red, so direction is clear even on a tile that's only faintly
-  tinted; the text shrinks on smaller tiles and is dropped on the tiniest.
+  change — the change is also marked with a small up/down triangle, in a dark
+  green or red that gets bolder the bigger the move (small moves stay muted),
+  so direction is clear even on a tile that's only faintly tinted; the text
+  shrinks on smaller tiles and is dropped on the tiniest.
 - The smallest holdings that together make up 25% of your portfolio's value are
   grouped into a single **OTHERS** tile pinned to the bottom-right corner. That
   tile also shows the **CNN Fear & Greed Index** as a half-dial gauge (the

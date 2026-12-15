@@ -159,21 +159,39 @@ def _change_colour(pct, cap):
     return _blend(TILE_FLAT, TILE_POS, t) if t >= 0 else _blend(TILE_FLAT, TILE_NEG, -t)
 
 
+# Separate, deliberately dark, gradient for the per-tile percentage/arrow text
+# (TILE_POS/TILE_NEG are tuned for *area* fill and are too bright to read as
+# small text on a light tile - they were being drawn almost unreadably light).
+# Both ends of each gradient stay dark; only how saturated/bold the colour
+# looks changes with the size of the move, mirroring _change_colour's area
+# gradient but for text rather than fill.
+PCT_UP_WEAK = (90, 110, 95)      # small gain: muted, still dark
+PCT_UP_BOLD = (10, 110, 45)      # large gain: deep, saturated green
+PCT_DOWN_WEAK = (118, 90, 90)    # small loss: muted, still dark
+PCT_DOWN_BOLD = (150, 20, 20)    # large loss: deep, saturated red
+
+
+def _pct_text_colour(pct, cap):
+    """Dark green/red for the tile's percentage text, bolder (more saturated)
+    the larger the move - always dark, unlike the brighter TILE_POS/TILE_NEG
+    used for the tile's own fill."""
+    t = max(0.0, min(1.0, abs(pct) / cap)) if cap else 0.0
+    return _blend(PCT_UP_WEAK, PCT_UP_BOLD, t) if pct >= 0 else _blend(PCT_DOWN_WEAK, PCT_DOWN_BOLD, t)
+
+
 def _text_on(fill):
     lum = 0.299 * fill[0] + 0.587 * fill[1] + 0.114 * fill[2]
     return (17, 20, 26) if lum > 150 else (244, 244, 244)
 
 
-def _draw_arrow(draw, x, top, size, colour, outline, is_up):
+def _draw_arrow(draw, x, top, size, colour, is_up):
     """Small up/down triangle, independent of the bundled fonts (BBC Reith Sans
-    has no ▲/▼ glyphs - see stock_tracker's ``_draw_arrow``, which this mirrors).
-    ``outline`` guarantees the triangle stays visible even when ``colour``
-    nearly matches the tile's own fill (e.g. a near-capped green tile)."""
+    has no ▲/▼ glyphs - see stock_tracker's ``_draw_arrow``, which this mirrors)."""
     if is_up:
         pts = [(x, top + size), (x + size, top + size), (x + size / 2, top)]
     else:
         pts = [(x, top), (x + size, top), (x + size / 2, top + size)]
-    draw.polygon(pts, fill=colour, outline=outline)
+    draw.polygon(pts, fill=colour)
 
 
 def _format_value(amount, code):
@@ -689,21 +707,22 @@ class StockHeatmap(BasePlugin):
         show_ticker = th >= 9 and draw.textlength(disp, font=tfont) <= tw - 3
 
         # A change to show (not the OTHERS "N holdings" line, not a no-data
-        # grey tile) gets an up/down triangle plus the signed percentage in
-        # green/red - independent of the tile's own fill colour, so direction
-        # still reads clearly even on a tile that is only faintly tinted.
+        # grey tile) gets a small up/down triangle plus the signed percentage,
+        # in a dark green/red that gets bolder (more saturated, not lighter)
+        # the larger the move - independent of the tile's own fill colour, so
+        # direction still reads even on a tile that is only faintly tinted.
         has_change = (not is_others) and (pct is not None)
         pct_txt = None
         if is_others:
             pct_txt = f"{item.get('count', 0)} holdings"
         elif pct is not None:
             pct_txt = f"{pct:+.2f}%"
-        psize = int(max(6, min(18, th * 0.24, tw * 0.30)))
+        psize = int(max(6, min(13, th * 0.18, tw * 0.22)))
         pfont = _load_font(psize)
-        pct_colour = (TILE_POS if pct >= 0 else TILE_NEG) if has_change else colour
+        pct_colour = _pct_text_colour(pct, cap) if has_change else colour
 
-        arrow_size = max(5, int(psize * 0.62))
-        arrow_gap = 4
+        arrow_size = max(4, int(psize * 0.5))
+        arrow_gap = 3
         arrow_w = (arrow_size + arrow_gap) if has_change else 0
 
         # Only add the percentage line when the ticker and it both fit stacked.
@@ -723,16 +742,10 @@ class StockHeatmap(BasePlugin):
             line_x = cx - (arrow_w + pct_w) / 2
             pct_y = ty + tsize + gap
             if has_change:
-                # `colour` (the tile's own contrast colour) outlines both the
-                # arrow and the text so they stay legible even when pct_colour
-                # is close to the tile's fill (e.g. a tile near the +cap green).
                 _draw_arrow(draw, line_x, pct_y + (psize - arrow_size) / 2,
-                            arrow_size, pct_colour, colour, pct >= 0)
+                            arrow_size, pct_colour, pct >= 0)
                 line_x += arrow_w
-                draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour,
-                          stroke_width=1, stroke_fill=colour)
-            else:
-                draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour)
+            draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour)
         elif show_ticker:
             draw.text((cx - draw.textlength(disp, font=tfont) / 2, cy - tsize / 2), disp,
                       font=tfont, fill=colour)
