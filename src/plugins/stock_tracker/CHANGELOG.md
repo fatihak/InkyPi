@@ -1,5 +1,10 @@
 # Stock Tracker — Changelog
 
+## 1.0.2
+
+- Frame margin reduced from 1.5% to 1% on every side (8px left/right, 5px
+  top/bottom at 800×480).
+
 ## 1.0.1
 
 - 1.5% white margin on every side of the image (12px left/right, 7px top/bottom

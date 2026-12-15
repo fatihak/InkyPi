@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ MAX_TICKERS = 12
 GRID_ROWS = 6
 # Blank margin on every side of the image, as a fraction of width/height, so the
 # layout isn't tucked under the photo-frame edge.
-FRAME_INSET = 0.015
+FRAME_INSET = 0.01
 
 # Yahoo Finance period/interval combinations used to pull price history.
 # "auto" walks the whole list until one returns data; the others pin a range
