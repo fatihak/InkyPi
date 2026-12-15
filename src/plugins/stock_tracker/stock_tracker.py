@@ -348,7 +348,7 @@ class StockTracker(BasePlugin):
         sparkline, so two columns fit side by side.
         """
         x0, y0, x1, y1 = box
-        f_ticker, f_value, f_name = fonts
+        f_ticker, f_value, f_change, f_name = fonts
         pad = 12
 
         is_up = stock["change"] >= 0
@@ -363,14 +363,14 @@ class StockTracker(BasePlugin):
 
             draw.text((x0 + 13, line_y), stock["symbol"], fill=(0, 0, 0), font=f_ticker)
             _draw_right(draw, x0 + 240, line_y, price_text, f_value, (0, 0, 0))
-            _draw_right(draw, x0 + 390, line_y, pct_text, f_value, color)
+            _draw_right(draw, x0 + 390, line_y, pct_text, f_change, color)
 
-            arrow_x = x0 + 390 - draw.textlength(pct_text, font=f_value) - 19
+            arrow_x = x0 + 390 - draw.textlength(pct_text, font=f_change) - 19
             _draw_arrow(draw, arrow_x, line_y + 3, color, is_up)
 
             if len(name) > 36:
                 name = name[:34].rstrip() + "…"
-            draw.text((x0 + 13, name_y), name, fill=(110, 110, 110), font=f_name)
+            draw.text((x0 + 13, name_y), name, fill=(0, 0, 0), font=f_name)
 
             spark_x1 = x1 - 30
             spark_x0 = spark_x1 - int((spark_x1 - (x0 + 370)) * 0.8)
@@ -387,14 +387,14 @@ class StockTracker(BasePlugin):
             draw.text((x0 + pad, top_y), stock["symbol"], fill=(0, 0, 0), font=f_ticker)
             _draw_right(draw, text_right, top_y, price_text, f_value, (0, 0, 0))
 
-            _draw_right(draw, text_right, bot_y, pct_text, f_value, color)
-            arrow_x = text_right - draw.textlength(pct_text, font=f_value) - 19
+            _draw_right(draw, text_right, bot_y, pct_text, f_change, color)
+            arrow_x = text_right - draw.textlength(pct_text, font=f_change) - 19
             _draw_arrow(draw, arrow_x, bot_y + 3, color, is_up)
 
             name_limit = max(int((arrow_x - (x0 + pad) - 8) / (f_name.size * 0.55)), 6)
             if len(name) > name_limit:
                 name = name[:name_limit - 1].rstrip() + "…"
-            draw.text((x0 + pad, bot_y), name, fill=(110, 110, 110), font=f_name)
+            draw.text((x0 + pad, bot_y), name, fill=(0, 0, 0), font=f_name)
 
             _draw_sparkline(draw, (spark_x0, y0 + 10, spark_x1, y1 - 10), stock["trend"], is_up)
 
@@ -425,8 +425,9 @@ class StockTracker(BasePlugin):
         font_header = _load_font(18, bold=True)
         font_ticker = _load_font(18, bold=True)
         font_value = _load_font(18)
+        font_change = _load_font(18, bold=True)
         font_name = _load_font(16 if columns == 1 else 14)
-        fonts = (font_ticker, font_value, font_name)
+        fonts = (font_ticker, font_value, font_change, font_name)
 
         # Header Bar
         draw.rectangle([(0, 0), (width, 45)], fill=(0, 0, 0))
