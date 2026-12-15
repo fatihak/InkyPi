@@ -3,7 +3,9 @@
 Renders a Trading 212 portfolio as a proportional treemap on the e-ink display:
 each holding is a tile whose **area** is the position's share of total invested
 value and whose **colour** is its price change over a chosen period (green up,
-red down, dark-neutral flat).
+red down, light-neutral flat). Each tile's percentage is also drawn as a small
+up/down triangle plus the signed change, in green or red so direction reads at
+a glance even where the tile's own colour is only faintly tinted.
 
 Data sources
 ------------
@@ -36,7 +38,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 logger = logging.getLogger(__name__)
 
@@ -67,14 +69,18 @@ CURRENCY_SYMBOLS = {
     "CHF": "CHF ", "CAD": "C$", "AUD": "A$", "NZD": "NZ$", "HKD": "HK$",
 }
 
-# --- Dark theme, chosen to quantise cleanly onto the 7-colour e-ink palette ---
-BG = (22, 25, 32)
-HEADER_BG = (13, 15, 20)
-TILE_FLAT = (44, 49, 60)          # ~0 % change
+# --- Day theme: light body + a solid dark header bar, chosen to quantise
+# cleanly onto the 7-colour e-ink palette and to read well in direct light,
+# unlike the original dark body (which the 7.3" Waveshare panel rendered
+# poorly). TILE_POS/TILE_NEG are unchanged from the dark theme - they were
+# already saturated enough to quantise to clean green/red on either body.
+BG = (255, 255, 255)
+HEADER_BG = (13, 15, 20)          # kept dark: a solid header bar is crisp on e-ink
+TILE_FLAT = (222, 224, 228)       # ~0 % change
 TILE_POS = (28, 192, 84)          # at +cap  (saturated so it quantises to clean green)
 TILE_NEG = (220, 40, 40)          # at -cap  (saturated so it quantises to clean red)
-TILE_UNKNOWN = (58, 62, 72)       # no change data at all
-TILE_OTHERS = (50, 54, 64)        # the grouped "OTHERS" tile
+TILE_UNKNOWN = (233, 234, 237)    # no change data at all
+TILE_OTHERS = (227, 229, 233)     # the grouped "OTHERS" tile
 DEFAULT_CAP = 6.0                 # % change that maps to full colour saturation
 OTHERS_FRACTION = 0.25            # smallest holdings summing to 25 % of portfolio value are grouped
 
@@ -156,6 +162,18 @@ def _change_colour(pct, cap):
 def _text_on(fill):
     lum = 0.299 * fill[0] + 0.587 * fill[1] + 0.114 * fill[2]
     return (17, 20, 26) if lum > 150 else (244, 244, 244)
+
+
+def _draw_arrow(draw, x, top, size, colour, outline, is_up):
+    """Small up/down triangle, independent of the bundled fonts (BBC Reith Sans
+    has no ▲/▼ glyphs - see stock_tracker's ``_draw_arrow``, which this mirrors).
+    ``outline`` guarantees the triangle stays visible even when ``colour``
+    nearly matches the tile's own fill (e.g. a near-capped green tile)."""
+    if is_up:
+        pts = [(x, top + size), (x + size, top + size), (x + size / 2, top)]
+    else:
+        pts = [(x, top), (x + size, top), (x + size / 2, top + size)]
+    draw.polygon(pts, fill=colour, outline=outline)
 
 
 def _format_value(amount, code):
@@ -630,7 +648,7 @@ class StockHeatmap(BasePlugin):
         draw = ImageDraw.Draw(image)
         font = _load_font(22, bold=True)
         tw = draw.textlength(message, font=font)
-        draw.text(((width - tw) / 2, height / 2 - 16), message, font=font, fill=(220, 220, 220))
+        draw.text(((width - tw) / 2, height / 2 - 16), message, font=font, fill=(40, 44, 52))
         return image
 
     def _draw_header(self, draw, width, title, period, total_value, currency, note=""):
@@ -670,6 +688,11 @@ class StockHeatmap(BasePlugin):
             tfont = _load_font(tsize, bold=True)
         show_ticker = th >= 9 and draw.textlength(disp, font=tfont) <= tw - 3
 
+        # A change to show (not the OTHERS "N holdings" line, not a no-data
+        # grey tile) gets an up/down triangle plus the signed percentage in
+        # green/red - independent of the tile's own fill colour, so direction
+        # still reads clearly even on a tile that is only faintly tinted.
+        has_change = (not is_others) and (pct is not None)
         pct_txt = None
         if is_others:
             pct_txt = f"{item.get('count', 0)} holdings"
@@ -677,10 +700,16 @@ class StockHeatmap(BasePlugin):
             pct_txt = f"{pct:+.2f}%"
         psize = int(max(6, min(18, th * 0.24, tw * 0.30)))
         pfont = _load_font(psize)
-        # Only add the percentage when the ticker and it both fit stacked.
+        pct_colour = (TILE_POS if pct >= 0 else TILE_NEG) if has_change else colour
+
+        arrow_size = max(5, int(psize * 0.62))
+        arrow_gap = 4
+        arrow_w = (arrow_size + arrow_gap) if has_change else 0
+
+        # Only add the percentage line when the ticker and it both fit stacked.
         show_pct = (pct_txt is not None
                     and th >= tsize + psize + 6
-                    and draw.textlength(pct_txt, font=pfont) <= tw - 3)
+                    and arrow_w + draw.textlength(pct_txt, font=pfont) <= tw - 3)
 
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         if show_ticker and show_pct:
@@ -689,8 +718,21 @@ class StockHeatmap(BasePlugin):
             ty = cy - block / 2
             draw.text((cx - draw.textlength(disp, font=tfont) / 2, ty), disp,
                       font=tfont, fill=colour)
-            draw.text((cx - draw.textlength(pct_txt, font=pfont) / 2, ty + tsize + gap),
-                      pct_txt, font=pfont, fill=colour)
+
+            pct_w = draw.textlength(pct_txt, font=pfont)
+            line_x = cx - (arrow_w + pct_w) / 2
+            pct_y = ty + tsize + gap
+            if has_change:
+                # `colour` (the tile's own contrast colour) outlines both the
+                # arrow and the text so they stay legible even when pct_colour
+                # is close to the tile's fill (e.g. a tile near the +cap green).
+                _draw_arrow(draw, line_x, pct_y + (psize - arrow_size) / 2,
+                            arrow_size, pct_colour, colour, pct >= 0)
+                line_x += arrow_w
+                draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour,
+                          stroke_width=1, stroke_fill=colour)
+            else:
+                draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour)
         elif show_ticker:
             draw.text((cx - draw.textlength(disp, font=tfont) / 2, cy - tsize / 2), disp,
                       font=tfont, fill=colour)
@@ -737,9 +779,9 @@ class StockHeatmap(BasePlugin):
         count_font = _load_font(10)
         count_txt = f"{item.get('count', 0)} holdings"
         draw.text((cx - draw.textlength("OTHERS", font=label_font) / 2, by0),
-                  "OTHERS", font=label_font, fill=(228, 230, 236))
+                  "OTHERS", font=label_font, fill=(34, 38, 46))
         draw.text((cx - draw.textlength(count_txt, font=count_font) / 2, by0 + 14),
-                  count_txt, font=count_font, fill=(150, 154, 164))
+                  count_txt, font=count_font, fill=(100, 104, 114))
 
         # --- half-donut gauge -------------------------------------------- #
         cy = by0 + top_h + r_out                 # centre sits on the flat edge
@@ -764,7 +806,7 @@ class StockHeatmap(BasePlugin):
         # trace the active zone's outer edge so it reads as selected
         draw.arc([cx - r_out, cy - r_out, cx + r_out, cy + r_out],
                  _ang(active_bounds[0]), _ang(active_bounds[1]),
-                 fill=(238, 239, 244), width=2)
+                 fill=(40, 44, 52), width=2)
 
         # needle
         rad = math.radians(_ang(value))
@@ -773,7 +815,7 @@ class StockHeatmap(BasePlugin):
         bh_ = 4.5
         b1 = (cx + bh_ * math.cos(perp), cy + bh_ * math.sin(perp))
         b2 = (cx - bh_ * math.cos(perp), cy - bh_ * math.sin(perp))
-        draw.polygon([b1, tip, b2], fill=(233, 234, 239))
+        draw.polygon([b1, tip, b2], fill=(32, 36, 44))
 
         # hub + numeric score
         draw.ellipse([cx - r_hub, cy - r_hub, cx + r_hub, cy + r_hub],
@@ -783,7 +825,9 @@ class StockHeatmap(BasePlugin):
                   fill=(240, 241, 246), anchor="mm")
 
         # rating caption, centred in the gap between the hub and the bottom edge
-        rate_col = _blend(FG_ZONE_COLOURS[rating], (255, 255, 255), 0.4)
+        # - deepened toward black (not lightened) so it stays legible on the
+        # light TILE_OTHERS background behind it.
+        rate_col = _blend(FG_ZONE_COLOURS[rating], (0, 0, 0), 0.35)
         csize = 11
         cfont = _load_font(csize, bold=True)
         while csize > 7 and draw.textlength(caption, font=cfont) > bw:

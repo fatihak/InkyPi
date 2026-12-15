@@ -1,5 +1,23 @@
 # Stock Heatmap — Changelog
 
+## 1.2.0
+
+- Switched from the original dark body to a **light ("day mode") body** -
+  the dark theme didn't render well on the 7.3" Waveshare e-ink panel in
+  practice. The header bar stays a solid dark colour (a crisp e-ink accent,
+  matching `stock_tracker`/`stock_carousel`); `TILE_POS`/`TILE_NEG` (the
+  green/red change colours) are unchanged, since they were already chosen
+  to quantise cleanly on either body.
+- Each tile's percentage now has an **up/down triangle plus the signed
+  change in green/red**, drawn independent of the tile's own fill colour -
+  so direction still reads clearly even on a tile that is only faintly
+  tinted (and stays legible via an outline even on a tile near the ±6% cap,
+  where the tile's own fill is close to the same green/red). Only shown
+  when a real daily change is available - not for the "N holdings" OTHERS
+  line or a grey no-data tile. The Fear & Greed gauge's own colours (label,
+  needle, active-zone outline, rating caption) were also updated for the
+  new light background.
+
 ## 1.1.0
 
 - The **OTHERS** tile now renders the **CNN Fear & Greed Index** as a
