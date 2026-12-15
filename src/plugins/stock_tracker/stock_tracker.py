@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,9 @@ LAST_SETTINGS_PATH = os.path.join(PLUGIN_DIR, "last_settings.json")
 # Maximum ticker rows exposed by settings.html (2 columns x 6 rows)
 MAX_TICKERS = 12
 GRID_ROWS = 6
+# Blank margin on every side of the image, as a fraction of width/height, so the
+# layout isn't tucked under the photo-frame edge.
+FRAME_INSET = 0.015
 
 # Yahoo Finance period/interval combinations used to pull price history.
 # "auto" walks the whole list until one returns data; the others pin a range
@@ -419,6 +422,13 @@ class StockTracker(BasePlugin):
         if device_config and hasattr(device_config, "get_resolution"):
             width, height = device_config.get_resolution()
 
+        # Everything is drawn onto an inner canvas inset FRAME_INSET on every side,
+        # then pasted centred onto a white full-size image, so nothing sits under
+        # the bezel of the physical photo frame.
+        canvas = Image.new("RGB", (width, height), color=(255, 255, 255))
+        mx = round(width * FRAME_INSET)
+        my = round(height * FRAME_INSET)
+        width, height = width - 2 * mx, height - 2 * my
         image = Image.new("RGB", (width, height), color=(255, 255, 255))
         draw = ImageDraw.Draw(image)
 
@@ -426,7 +436,7 @@ class StockTracker(BasePlugin):
         font_ticker = _load_font(18, bold=True)
         font_value = _load_font(18)
         font_change = _load_font(18, bold=True)
-        font_name = _load_font(16 if columns == 1 else 14)
+        font_name = _load_font(17 if columns == 1 else 15)
         fonts = (font_ticker, font_value, font_change, font_name)
 
         # Header Bar
@@ -445,7 +455,8 @@ class StockTracker(BasePlugin):
 
         if not cells:
             draw.text((20, height // 2), "No valid stock data loaded.", fill=(255, 0, 0), font=font_value)
-            return image
+            canvas.paste(image, (mx, my))
+            return canvas
 
         start_y = 55
         grid_left = 10
@@ -472,7 +483,8 @@ class StockTracker(BasePlugin):
             mid_x = grid_left + col_width
             draw.line([(mid_x, start_y + 4), (mid_x, height - 12)], fill=(200, 200, 200), width=1)
 
-        return image
+        canvas.paste(image, (mx, my))
+        return canvas
 
 
 def get_market_map_data():

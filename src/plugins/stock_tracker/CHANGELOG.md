@@ -1,5 +1,12 @@
 # Stock Tracker — Changelog
 
+## 1.0.1
+
+- 1.5% white margin on every side of the image (12px left/right, 7px top/bottom
+  at 800×480) so the layout isn't hidden under the photo-frame bezel.
+- Company name font one size larger (16 → 17px in the 6-ticker layout,
+  14 → 15px in the 12-ticker layout).
+
 ## 1.0.0
 
 First stable release.
