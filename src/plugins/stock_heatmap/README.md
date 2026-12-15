@@ -5,8 +5,9 @@ heatmap: every open position is a tile, sized by how much of your invested value
 it represents and coloured by its **daily** price change.
 
 - **Green** tile — the holding is up on the day.
-- **Red** tile — the holding is down. A small move is a lighter dotted
-  red/green; the colour becomes solid toward ±6 %.
+- **Red** tile — the holding is down. The bigger the move, the stronger the
+  red or green (a slightly dulled, fine-grained shade, since the e-ink panel
+  only has pure inks).
 - **White** tile — no change data yet, or exactly flat. Every tile has a thin
   black outline.
 - A 1% white margin on every side keeps the edges clear of a photo frame's
@@ -14,13 +15,13 @@ it represents and coloured by its **daily** price change.
 - Everything is drawn in the e-ink panel's own pure inks (red, green, yellow,
   black, white), so nothing turns into orange or speckled shades on the panel.
 - Each position is a tile. Larger tiles show the ticker and the percentage
-  change with a small up/down triangle; the text shrinks on smaller tiles and
+  change (in black) with a small up/down triangle; the text shrinks on smaller tiles and
   is dropped on the tiniest.
 - The smallest holdings that together make up 25% of your portfolio's value are
   grouped into a single **OTHERS** tile pinned to the bottom-right corner. That
   tile also shows the **CNN Fear & Greed Index** as a half-dial gauge (the
-  "OTHERS" label and holding count stay above it): solid red (extreme fear) →
-  dotted red (fear) → yellow (neutral) → dotted green (greed) → solid green
+  "OTHERS" label and holding count stay above it): strong red (extreme fear) →
+  lighter red (fear) → yellow (neutral) → lighter green (greed) → strong green
   (extreme greed); the needle points at the current score. The gauge needs the optional
   `fear-and-greed` package and internet access; without either, the tile just
   shows the holding count as before.

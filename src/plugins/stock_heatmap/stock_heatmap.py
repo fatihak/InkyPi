@@ -37,11 +37,13 @@ import logging
 from datetime import datetime, date
 
 import requests
-from PIL import Image, ImageDraw, ImageFont
+import random
+
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.6.1"
+__version__ = "1.8.0"
 
 logger = logging.getLogger(__name__)
 
@@ -80,10 +82,11 @@ CURRENCY_SYMBOLS = {
 # The 7.3" Waveshare panels only have a handful of pure inks (black, white,
 # red, green, yellow, blue, + orange on the 7-colour ACeP); the driver
 # Floyd-Steinberg-dithers anything else out of them. Muted/pale colours came out
-# as orange/pink/blue speckle, so everything here is drawn in EXACT ink colours:
-# solid fills, or (for lighter shades) an ordered dot pattern of one ink + white
-# (`_fill_stippled`) which the quantiser leaves untouched. Text is drawn without
-# anti-aliasing (`draw.fontmode = "1"`) for the same reason.
+# as orange/pink/blue speckle, so everything here is drawn in EXACT ink colours.
+# Graded shades are a fine, irregular grain of ONE ink + white (`_fill_grain`:
+# noise-perturbed error diffusion) - never mixed with another ink, and not the
+# regular grid of 1.6.0's ordered dots, which read as a checkerboard. Text is
+# drawn without anti-aliasing (`draw.fontmode = "1"`) for the same reason.
 INK_BLACK = (0, 0, 0)
 INK_WHITE = (255, 255, 255)
 INK_RED = (255, 0, 0)
@@ -94,13 +97,17 @@ BG = INK_WHITE
 HEADER_BG = INK_BLACK             # solid black header bar
 HEADER_TEXT = INK_WHITE
 # Tiles are white boxes with a black outline by default (flat / no data /
-# OTHERS); a move on the day fills the box with red or green ink, from a
-# TILE_MIN_DENSITY dot pattern for a tiny move up to solid ink at +-cap.
+# OTHERS); a move on the day fills the box with a red or green grain whose
+# ink coverage grows with the size of the move (redder the bigger the fall,
+# greener the bigger the rise). Coverage tops out below 100% so the colours
+# are a little dulled rather than full-strength ink. All tile text is black.
 TILE_OTHERS = INK_WHITE           # the grouped "OTHERS" tile
 TILE_OUTLINE = INK_BLACK          # every tile's border
-TILE_MIN_DENSITY = 10 / 16        # ink coverage for the smallest move
-TEXT_WHITE_FROM = 14 / 16         # ink coverage at which tile text flips to white
-DEFAULT_CAP = 6.0                 # % change that maps to full colour saturation
+TILE_TEXT = INK_BLACK
+TILE_MIN_COVER = 0.35             # ink coverage for the smallest move
+TILE_MAX_COVER = 0.85             # ink coverage at +-cap (dulled, not solid)
+DEFAULT_CAP = 6.0                 # % change that maps to TILE_MAX_COVER
+GRAIN_NOISE = 48                  # +- grey levels of noise that break up dither regularity
 OTHERS_FRACTION = 0.25            # smallest holdings summing to 25 % of portfolio value are grouped
 
 # --- CNN Fear & Greed gauge (drawn inside the OTHERS tile) --------------------
@@ -112,15 +119,15 @@ FG_ZONES = [
     (75.0, "greed", "GREED"),
     (100.01, "extreme greed", "EXTREME GREED"),
 ]
-# (ink, coverage) per zone - pure panel inks only (no orange: the user wants
-# red across the board). Fear/greed are a lighter dot pattern of the same ink
-# as their "extreme" neighbour. Neutral is yellow rather than CNN's grey.
+# (ink, coverage) per zone - graded like the tiles: the more extreme, the
+# stronger the ink. Pure panel inks only (no orange: the user wants red across
+# the board). Neutral is yellow rather than CNN's grey.
 FG_ZONE_COLOURS = {
-    "extreme fear": (INK_RED, 1.0),
-    "fear": (INK_RED, 0.5),
-    "neutral": (INK_YELLOW, 1.0),
-    "greed": (INK_GREEN, 0.5),
-    "extreme greed": (INK_GREEN, 1.0),
+    "extreme fear": (INK_RED, TILE_MAX_COVER),
+    "fear": (INK_RED, 0.45),
+    "neutral": (INK_YELLOW, TILE_MAX_COVER),
+    "greed": (INK_GREEN, 0.45),
+    "extreme greed": (INK_GREEN, TILE_MAX_COVER),
 }
 # Rating caption colour (yellow text would be unreadable on white).
 FG_CAPTION_COLOURS = {
@@ -177,14 +184,60 @@ def _load_font(size, bold=False):
 
 
 def _change_fill(pct, cap):
-    """``(ink, coverage)`` for a tile: ``None`` (plain white) for no data or an
-    exactly flat day, else red/green ink from ``TILE_MIN_DENSITY`` coverage up
-    to solid at ``cap`` percent, in 1/16 steps (the dot-pattern resolution)."""
+    """``(ink, coverage)`` for a tile, or ``None`` (plain white) for no data or
+    an exactly flat day: green up / red down, coverage from ``TILE_MIN_COVER``
+    for a tiny move up to ``TILE_MAX_COVER`` at ``cap`` percent."""
     if pct is None or round(pct, 2) == 0:
         return None
     t = min(1.0, abs(pct) / cap) if cap else 1.0
-    density = round((TILE_MIN_DENSITY + (1.0 - TILE_MIN_DENSITY) * t) * 16) / 16
-    return (INK_GREEN if pct > 0 else INK_RED), density
+    cover = TILE_MIN_COVER + (TILE_MAX_COVER - TILE_MIN_COVER) * t
+    return (INK_GREEN if pct > 0 else INK_RED), cover
+
+
+_NOISE_CACHE = {}
+
+
+def _noise_canvas(size):
+    """Fixed-seed uniform noise ('L', centred on 128) for the whole canvas, so
+    the grain is irregular but identical between renders of the same data
+    (a changing image would defeat any refresh-skip-on-same-image logic)."""
+    img = _NOISE_CACHE.get(size)
+    if img is None:
+        rng = random.Random(212)
+        tile = Image.new("L", (128, 128))
+        tile.putdata([128 + rng.randint(-GRAIN_NOISE, GRAIN_NOISE) for _ in range(128 * 128)])
+        img = Image.new("L", size)
+        for y in range(0, size[1], 128):
+            for x in range(0, size[0], 128):
+                img.paste(tile, (x, y))
+        _NOISE_CACHE[size] = img
+    return img
+
+
+def _fill_grain(image, bbox, ink, cover, shape):
+    """Fill a shape with a fine irregular grain of ``ink`` + white at roughly
+    ``cover`` ink coverage (1.0 = solid). ``shape(mask_draw, ox, oy)`` draws the
+    shape in 255 on an 'L' mask whose origin is canvas ``(ox, oy)``.
+
+    Error diffusion (Pillow's ``convert('1')``, Floyd-Steinberg) of a flat grey
+    on its own falls into regular patterns - a checkerboard at 50% - so fixed
+    noise is added first to break them up into grain."""
+    x0, y0 = max(0, int(math.floor(bbox[0]))), max(0, int(math.floor(bbox[1])))
+    x1 = min(image.width, int(math.ceil(bbox[2])) + 1)
+    y1 = min(image.height, int(math.ceil(bbox[3])) + 1)
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return
+    shape_mask = Image.new("L", (w, h), 0)
+    shape(ImageDraw.Draw(shape_mask), x0, y0)
+    if cover >= 1.0:
+        ink_mask = shape_mask
+    else:
+        grey = Image.new("L", (w, h), int(round(255 * (1.0 - cover))))
+        noise = _noise_canvas(image.size).crop((x0, y0, x1, y1))
+        dots = ImageChops.add(grey, noise, offset=-128).convert("1")   # 0 = ink
+        ink_mask = ImageChops.multiply(shape_mask, dots.point(lambda v: 255 - v).convert("L"))
+    image.paste(Image.new("RGB", (w, h), ink), (x0, y0), ink_mask)
 
 
 def _snap_to_inks(image):
@@ -196,39 +249,6 @@ def _snap_to_inks(image):
     flat = [c for ink in inks for c in ink]
     pal.putpalette(flat + flat[:3] * (256 - len(inks)))
     return image.quantize(palette=pal, dither=Image.Dither.NONE).convert("RGB")
-
-
-# 4x4 ordered-dither (Bayer) thresholds: a cell is inked when its value is
-# below coverage * 16, giving an even dot pattern with no stray colours.
-_BAYER4 = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
-
-
-def _fill_stippled(image, bbox, ink, density, shape):
-    """Fill a shape with ``ink`` at ``density`` coverage (1.0 = solid), the
-    rest left white. ``shape(mask_draw, ox, oy)`` draws the shape in 255 on
-    an 'L' mask whose origin is at canvas ``(ox, oy)``. The pattern is aligned
-    to canvas coordinates so neighbouring tiles' dots line up."""
-    x0, y0 = int(math.floor(bbox[0])), int(math.floor(bbox[1]))
-    x1, y1 = int(math.ceil(bbox[2])) + 1, int(math.ceil(bbox[3])) + 1
-    w, h = x1 - x0, y1 - y0
-    if w <= 0 or h <= 0:
-        return
-    mask = Image.new("L", (w, h), 0)
-    shape(ImageDraw.Draw(mask), x0, y0)
-    level = int(round(density * 16))
-    if level >= 16:
-        fill = Image.new("RGB", (w, h), ink)
-    else:
-        cell = Image.new("RGB", (4, 4), INK_WHITE)
-        for yy in range(4):
-            for xx in range(4):
-                if _BAYER4[(y0 + yy) % 4][(x0 + xx) % 4] < level:
-                    cell.putpixel((xx, yy), ink)
-        fill = Image.new("RGB", (w, h))
-        for ty in range(0, h, 4):
-            for tx in range(0, w, 4):
-                fill.paste(cell, (tx, ty))
-    image.paste(fill, (x0, y0), mask)
 
 
 def _draw_arrow(draw, x, top, size, colour, is_up):
@@ -893,17 +913,12 @@ class StockHeatmap(BasePlugin):
         radius = 6 if min(tw, th) > 18 else 2
         draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, fill=TILE_OTHERS)
         if shade:
-            _fill_stippled(draw._image, (x0, y0, x1, y1), shade[0], shade[1],
-                           lambda md, ox, oy: md.rounded_rectangle(
-                               [x0 - ox, y0 - oy, x1 - ox, y1 - oy], radius=radius, fill=255))
+            _fill_grain(draw._image, (x0, y0, x1, y1), shade[0], shade[1],
+                        lambda md, ox, oy: md.rounded_rectangle(
+                            [x0 - ox, y0 - oy, x1 - ox, y1 - oy], radius=radius, fill=255))
         draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, outline=TILE_OUTLINE, width=1)
 
-        # Pure black or white only: white once the ink is (nearly) solid.
-        colour = INK_WHITE if (shade and shade[1] >= TEXT_WHITE_FROM) else INK_BLACK
-        # On a dot-pattern fill, halo the text in solid ink so the white dots
-        # don't break up thin strokes.
-        halo = ({"stroke_width": 1, "stroke_fill": shade[0]}
-                if (shade and shade[1] < 1.0) else {})
+        colour = TILE_TEXT
         disp = item["display"]
 
         # Ticker: shrink to fit the tile, down to a small but still-readable size.
@@ -962,7 +977,7 @@ class StockHeatmap(BasePlugin):
             block = tsize + gap + psize
             ty = cy - block / 2
             draw.text((cx - draw.textlength(disp, font=tfont) / 2, ty), disp,
-                      font=tfont, fill=colour, **halo)
+                      font=tfont, fill=colour)
 
             pct_w = draw.textlength(pct_txt, font=pfont)
             line_x = cx - (arrow_w + pct_w) / 2
@@ -971,10 +986,10 @@ class StockHeatmap(BasePlugin):
                 _draw_arrow(draw, line_x, pct_y + (psize - arrow_size) / 2,
                             arrow_size, pct_colour, pct >= 0)
                 line_x += arrow_w
-            draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour, **halo)
+            draw.text((line_x, pct_y), pct_txt, font=pfont, fill=pct_colour)
         elif show_ticker:
             draw.text((cx - draw.textlength(disp, font=tfont) / 2, cy - tsize / 2), disp,
-                      font=tfont, fill=colour, **halo)
+                      font=tfont, fill=colour)
 
     def _draw_others_gauge(self, draw, rect, item, fg):
         """Render the OTHERS tile as a CNN-style Fear & Greed half-donut gauge.
@@ -1030,21 +1045,21 @@ class StockHeatmap(BasePlugin):
         def _ang(v):                              # 0 -> 180deg (W), 100 -> 360deg (E)
             return 180.0 + 1.8 * max(0.0, min(100.0, v))
 
-        # Each zone is a band wedge (outer slice minus the inner circle) with a
-        # 2 px white gap to its neighbours; no rim on the active zone - the
-        # needle and the coloured rating caption already say which it is.
+        # Each zone is a solid wedge with a 2 px white gap to its neighbours;
+        # the centre is then carved out to leave a band. No rim on the active
+        # zone - the needle and the coloured rating caption say which it is.
         gbox = (cx - r_out, cy - r_out, cx + r_out, cy + r_out)
         lo = 0.0
         for hi, key, _ in FG_ZONES:
             hi_c = min(hi, 100.0)
-            ink, density = FG_ZONE_COLOURS[key]
+            ink, cover = FG_ZONE_COLOURS[key]
 
             def _band(md, ox, oy, a0=_ang(lo), a1=_ang(hi_c)):
                 md.pieslice([cx - r_out - ox, cy - r_out - oy, cx + r_out - ox, cy + r_out - oy],
                             a0, a1, fill=255, outline=0, width=2)
                 md.ellipse([cx - r_in - ox, cy - r_in - oy, cx + r_in - ox, cy + r_in - oy],
                            fill=0)
-            _fill_stippled(draw._image, gbox, ink, density, _band)
+            _fill_grain(draw._image, gbox, ink, cover, _band)
             lo = hi_c
 
         # needle
@@ -1058,10 +1073,10 @@ class StockHeatmap(BasePlugin):
 
         # hub + numeric score
         draw.ellipse([cx - r_hub, cy - r_hub, cx + r_hub, cy + r_hub],
-                     fill=INK_BLACK)
+                     fill=INK_WHITE, outline=INK_BLACK, width=2)
         nsize = int(min(r_hub * 1.3, 20))
         draw.text((cx, cy), str(int(round(value))), font=_load_font(nsize, bold=True),
-                  fill=INK_WHITE, anchor="mm")
+                  fill=INK_BLACK, anchor="mm")
 
         # rating caption, centred in the gap between the hub and the bottom edge
         rate_col = FG_CAPTION_COLOURS[rating]

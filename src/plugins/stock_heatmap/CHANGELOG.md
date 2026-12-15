@@ -1,5 +1,25 @@
 # Stock Heatmap — Changelog
 
+## 1.8.0
+
+- **Graded colours are back, without the checkerboard.** The bigger the move,
+  the greener / redder the tile (35% → 85% ink coverage at ±6%; capped below
+  solid so the colours are a little duller). Shades are drawn as a fine,
+  irregular grain of one ink + white (`_fill_grain`: fixed-seed noise +
+  error diffusion) instead of 1.6.0's regular dot grid.
+- Fear & Greed zones graded the same way: strong red / lighter red / yellow /
+  lighter green / strong green.
+
+## 1.7.0
+
+- **Solid colour blocks.** The 1.6.0 dot-pattern shading looked like a
+  checkerboard, so every up/down tile is now one solid green/red block; the
+  percentage shows the size of the move. The Fear & Greed zones are solid too
+  (red / red / yellow / green / green, white gaps between).
+- **All tile text is black**, and the solid-ink outline ("halo") around text
+  is removed. The gauge hub is now white with a black outline and black score.
+  The header bar keeps its white text.
+
 ## 1.6.1
 
 - **1% photo-frame margin** (`FRAME_INSET = 0.01`): the heatmap is drawn on an
