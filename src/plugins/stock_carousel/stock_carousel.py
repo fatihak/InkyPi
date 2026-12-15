@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.0.15"
+__version__ = "1.0.16"
 
 logger = logging.getLogger(__name__)
 
@@ -86,9 +86,10 @@ UP_GREEN = (28, 160, 60)
 DOWN_RED = (210, 45, 45)
 HEADER_UP = (90, 220, 130)
 HEADER_DOWN = (255, 120, 120)
-# Moving averages are always drawn as lines: 50-day = faded purple, 200-day = blue.
-MA50_COLOR = (162, 116, 196)
-MA200_COLOR = (38, 98, 208)
+# Moving averages are always drawn as lines: 50-day = dark burgundy, 200-day = navy.
+# Kept dark so they survive e-ink quantisation (the old pale purple/blue vanished).
+MA50_COLOR = (128, 0, 32)
+MA200_COLOR = (0, 0, 128)
 # Under-curve fill for the Line chart style, same faded-tint-to-white gradient as
 # stock_tracker's sparkline (not used for candlesticks or the MA overlays).
 LINE_FILL_UP = (215, 238, 215)

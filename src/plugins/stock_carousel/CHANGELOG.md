@@ -1,5 +1,12 @@
 # Stock Carousel — Changelog
 
+## 1.0.16
+
+- **Fixed: moving-average lines weren't visible on the e-ink display.** The
+  pale purple 50-day and mid-blue 200-day lines washed out on the panel. The
+  50-day is now **dark burgundy** and the 200-day **navy blue** (legend
+  swatches follow).
+
 ## 1.0.15
 
 - **Fixed: grey text disappeared on the e-ink display.** The mid-grey

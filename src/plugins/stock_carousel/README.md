@@ -26,8 +26,8 @@ step each time it is asked to draw.
   with the area beneath it filled by a top-to-bottom colour gradient (green
   tint fading to white if the stock is up over the range, red fading to white
   if down), chosen per stock (defaults to Candlestick).
-- **Moving averages** — optional per stock: a **50-day** line (faded purple) and
-  a **200-day** line (blue), toggled independently. They are computed from a
+- **Moving averages** — optional per stock: a **50-day** line (dark burgundy) and
+  a **200-day** line (navy blue), toggled independently. They are computed from a
   longer daily history. If an average falls outside the price range currently on
   screen (common on 1D / 1W views) the chart stretches a little to try to fit it,
   and if it still doesn't fit the legend shows it as *"(off-scale)"* rather than
