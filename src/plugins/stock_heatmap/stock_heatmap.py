@@ -43,7 +43,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.8.1"
+__version__ = "1.8.2"
 
 logger = logging.getLogger(__name__)
 
@@ -100,10 +100,13 @@ HEADER_TEXT = INK_WHITE
 # OTHERS); a move on the day fills the box with a red or green grain whose
 # ink coverage grows with the size of the move (redder the bigger the fall,
 # greener the bigger the rise). Coverage tops out below 100% so the colours
-# are a little dulled rather than full-strength ink. All tile text is black.
+# are a little dulled rather than full-strength ink. Tile text is black, except
+# white on the strongest tiles (coverage >= TILE_WHITE_TEXT_FROM).
 TILE_OTHERS = INK_WHITE           # the grouped "OTHERS" tile
 TILE_OUTLINE = INK_BLACK          # every tile's border
 TILE_TEXT = INK_BLACK
+TILE_TEXT_ON_STRONG = INK_WHITE
+TILE_WHITE_TEXT_FROM = 0.90       # coverage from which text is white (~ +-4.5% at cap 6)
 TILE_MIN_COVER = 0.72             # ink coverage for the smallest move
 TILE_MAX_COVER = 0.96             # ink coverage at +-cap (just short of solid)
 DEFAULT_CAP = 6.0                 # % change that maps to TILE_MAX_COVER
@@ -921,7 +924,8 @@ class StockHeatmap(BasePlugin):
                             [x0 - ox, y0 - oy, x1 - ox, y1 - oy], radius=radius, fill=255))
         draw.rounded_rectangle([x0, y0, x1, y1], radius=radius, outline=TILE_OUTLINE, width=1)
 
-        colour = TILE_TEXT
+        colour = (TILE_TEXT_ON_STRONG if (shade and shade[1] >= TILE_WHITE_TEXT_FROM)
+                  else TILE_TEXT)
         disp = item["display"]
 
         # Ticker: shrink to fit the tile, down to a small but still-readable size.

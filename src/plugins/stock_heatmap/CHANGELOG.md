@@ -1,5 +1,11 @@
 # Stock Heatmap — Changelog
 
+## 1.8.2
+
+- **White text is back on the strongest tiles.** Ticker, percentage and arrow
+  are white once a tile's ink coverage reaches 90% (`TILE_WHITE_TEXT_FROM`,
+  about ±4.5% and beyond); everything else stays black. No outline.
+
 ## 1.8.1
 
 - **Less speckly.** Ink coverage band raised from 35-85% to 72-96%, and the
