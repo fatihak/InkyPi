@@ -39,7 +39,6 @@ step each time it is asked to draw.
 - **Stat grid** — Open, Previous Close, Day High/Low, Day change and %,
   52-week High/Low, Market Cap, Volume, P/E, EPS, Dividend Yield. Anything Yahoo
   doesn't provide for that symbol (common for indices and futures) shows as "—".
-- **Footer** — the time the data was pulled and the carousel position ("3 / 8").
 
 ## Settings
 

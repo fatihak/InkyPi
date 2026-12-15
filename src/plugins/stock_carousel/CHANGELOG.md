@@ -1,5 +1,14 @@
 # Stock Carousel — Changelog
 
+## 1.0.17
+
+- **Bigger text** for easier reading on the e-ink panel: every font is up a
+  notch (+2px): header, axis labels, MA legend, and stat-grid labels/values.
+- **Removed the footer** ("as of … | Yahoo Finance (delayed)" and the "N / M"
+  position) to free up the space for the larger text.
+- A little extra clearance under the header so the top price-axis label no
+  longer touches the black bar.
+
 ## 1.0.16
 
 - **Fixed: moving-average lines weren't visible on the e-ink display.** The

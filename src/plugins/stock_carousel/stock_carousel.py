@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.0.16"
+__version__ = "1.0.17"
 
 logger = logging.getLogger(__name__)
 
@@ -807,21 +807,18 @@ class StockCarousel(BasePlugin):
     def _render(self, image, draw, width, height, d, chart_type, idx, count):
         cur = d["currency"]
         pad = 12
-        footer_h = 20
         narrow = width < 640
 
         # --- Header font sizes: tweak these two freely, the header resizes. ---
-        f_sym = _load_font(28, bold=True)      # ticker
-        f_name = _load_font(22)               # company name
-        f_price = _load_font(22, bold=True)   # last price
-        f_chg = _load_font(18, bold=True)     # change / range line
+        f_sym = _load_font(30, bold=True)      # ticker
+        f_name = _load_font(24)               # company name
+        f_price = _load_font(24, bold=True)   # last price
+        f_chg = _load_font(20, bold=True)     # change / range line
 
-        f_axis = _load_font(12)
-        f_lab = _load_font(12)
-        f_val = _load_font(14, bold=True)
-        f_small = _load_font(10)
-        f_counter = _load_font(12, bold=True)
-        f_legend = _load_font(12, bold=True)
+        f_axis = _load_font(14)
+        f_lab = _load_font(14)
+        f_val = _load_font(16, bold=True)
+        f_legend = _load_font(14, bold=True)
 
         # ------------------------------ header --------------------------- #
         # Two rows, each sized from its fonts so the header grows to fit:
@@ -872,12 +869,13 @@ class StockCarousel(BasePlugin):
         stat_row_h = val_offset + val_ink_h + 8   # + gap before the next row's label
         stats_h = stat_rows * stat_row_h + 4
 
-        chart_top = header_h + 8
-        chart_bottom = height - footer_h - stats_h
+        # Leave room for the top price-axis label, which is centred on chart_top.
+        chart_top = header_h + f_axis.size // 2 + 6
+        chart_bottom = height - stats_h
         if chart_bottom - chart_top < 90:            # guarantee a usable chart
             chart_bottom = chart_top + 90
         gutter = 64
-        plot_box = (pad, chart_top, width - pad - gutter, chart_bottom - 18)
+        plot_box = (pad, chart_top, width - pad - gutter, chart_bottom - (f_axis.size + 6))
 
         # Traded volume gets a thin strip carved out of the bottom of the chart
         # (capped at 20% of its height) with a small gap above it; the price
@@ -948,13 +946,6 @@ class StockCarousel(BasePlugin):
             cy = stats_top + r * stat_row_h
             draw.text((cx, cy), label, font=f_lab, fill=BLACK)
             draw.text((cx, cy + val_offset), value, font=f_val, fill=color)
-
-        # ----------------------------- footer -------------------------- #
-        footer_y = height - footer_h + 3
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
-        draw.text((pad, footer_y), f"as of {stamp}   |   Yahoo Finance (delayed)",
-                  font=f_small, fill=BLACK)
-        _draw_right(draw, width - pad, footer_y - 1, f"{idx + 1} / {count}", f_counter, BLACK)
 
     @staticmethod
     def _stat_items(d, cur):
