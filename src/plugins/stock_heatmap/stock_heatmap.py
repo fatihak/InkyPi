@@ -41,7 +41,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.4.3"
+__version__ = "1.5.0"
 
 logger = logging.getLogger(__name__)
 
@@ -808,10 +808,11 @@ class StockHeatmap(BasePlugin):
         }
         return template_params
 
-    def _save_last_settings(self, period, environment, title):
+    def _save_last_settings(self, period, environment, title, show_balance=True):
         try:
             with open(LAST_SETTINGS_PATH, "w", encoding="utf-8") as f:
-                json.dump({"period": period, "environment": environment, "title": title},
+                json.dump({"period": period, "environment": environment, "title": title,
+                           "show_balance": "true" if show_balance else "false"},
                           f, indent=2, ensure_ascii=False)
         except Exception as e:
             logger.debug("[StockHeatmap] could not write last_settings.json: %s", e)
@@ -826,13 +827,24 @@ class StockHeatmap(BasePlugin):
         draw.text(((width - tw) / 2, height / 2 - 16), message, font=font, fill=(40, 44, 52))
         return image
 
-    def _draw_header(self, draw, width, title, period, total_value, currency, note=""):
+    def _draw_header(self, draw, width, title, period, total_value, currency, note="",
+                     show_balance=True):
         draw.rectangle([0, 0, width, HEADER_H], fill=HEADER_BG)
         draw.text((16, 9), title.upper(), font=_load_font(24, bold=True), fill=(240, 240, 240))
 
+        # Invested total: large, bold, right-aligned, with a small caption
+        # under it. Optional (the "Show account value" setting).
+        if show_balance and total_value:
+            right = width - 16
+            vfont = _load_font(30, bold=True)
+            vtxt = _format_value(total_value, currency)
+            draw.text((right - draw.textlength(vtxt, font=vfont), 6), vtxt,
+                      font=vfont, fill=(240, 240, 240))
+            cfont = _load_font(12)
+            draw.text((right - draw.textlength("invested", font=cfont), 41), "invested",
+                      font=cfont, fill=(150, 154, 164))
+
         bits = [note] if note else [f"{PERIODS[period]['label']} price change"]
-        if total_value:
-            bits.append(f"{_format_value(total_value, currency)} invested")
         bits.append("as of " + datetime.now().strftime("%d %b %H:%M"))
         draw.text((17, 40), "   ".join(bits), font=_load_font(13), fill=(150, 154, 164))
 
@@ -1046,7 +1058,10 @@ class StockHeatmap(BasePlugin):
             environment = "live"
         title = str(settings.get("title", "")).strip() or "Portfolio Heatmap"
 
-        self._save_last_settings(period, environment, title)
+        show_balance = str(settings.get("show_balance", "true")).strip().lower() not in (
+            "false", "no", "off", "0")
+
+        self._save_last_settings(period, environment, title, show_balance)
 
         width, height = 800, 480
         if device_config is not None and hasattr(device_config, "get_resolution"):
@@ -1115,7 +1130,8 @@ class StockHeatmap(BasePlugin):
 
         image = Image.new("RGB", (width, height), BG)
         draw = ImageDraw.Draw(image)
-        self._draw_header(draw, width, title, period, total_value, account_currency, note)
+        self._draw_header(draw, width, title, period, total_value, account_currency, note,
+                          show_balance)
 
         area_x, area_y = 6, HEADER_H + 6
         area_w, area_h = width - 12, height - HEADER_H - 12

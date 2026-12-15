@@ -1,5 +1,14 @@
 # Stock Heatmap — Changelog
 
+## 1.5.0
+
+- The invested total moved out of the small grey subtitle into a **large bold
+  figure on the right of the header bar** (30 px, "invested" caption beneath).
+- New **Show account value** setting (Yes / No, default Yes) to hide it. A
+  `<select>` rather than a checkbox, so an older saved instance without the
+  key still defaults to showing it.
+- Settings blurb updated: the first run is now filled from Yahoo Finance.
+
 ## 1.4.3
 
 - Ticker labels are one point smaller on every tile: `_draw_tile` drops

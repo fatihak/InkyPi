@@ -17,12 +17,13 @@
             A bare single token also works if you have an older key.
             Make sure <strong>Account</strong> below matches where the key was created.
             The daily change is measured against prices the plugin records itself on
-            each update, so it is blank on the first run and fills in from the next one.
+            each update; on the first run it is filled in from Yahoo Finance.
         </p>
 
         {% set last = heatmap_last if (heatmap_last is defined and heatmap_last) else {} %}
         {# Data API defaults to Live; only an explicit saved 'demo' selects Practice. #}
         {% set env = 'demo' if last.get('environment') == 'demo' else 'live' %}
+        {% set show_bal = 'false' if last.get('show_balance') == 'false' else 'true' %}
 
         <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 22px;">
 
@@ -42,6 +43,15 @@
                        style="padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
             </div>
 
+            <div style="display: flex; flex-direction: column; gap: 6px;">
+                <label for="show_balance" style="font-weight: bold; font-size: 13px; color: #475569;">Show account value</label>
+                <select id="show_balance" name="show_balance"
+                        style="padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                    <option value="true"{% if show_bal != 'false' %} selected{% endif %}>Yes</option>
+                    <option value="false"{% if show_bal == 'false' %} selected{% endif %}>No</option>
+                </select>
+            </div>
+
         </div>
     </div>
 </div>
@@ -54,6 +64,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (pluginSettings['title'] !== undefined && pluginSettings['title'] !== null) {
             document.getElementById('title').value = pluginSettings['title'];
         }
+        if (pluginSettings['show_balance']) { document.getElementById('show_balance').value = pluginSettings['show_balance']; }
     }
 });
 </script>

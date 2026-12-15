@@ -50,6 +50,7 @@ Keys are environment-specific: generate the key while the app is in the same mod
 |---|---|---|
 | **Account** | Live / Practice (Demo) | Which Trading 212 environment to query. |
 | **Title** | free text | Optional; defaults to *Portfolio Heatmap*. |
+| **Show account value** | Yes / No | Shows your invested total in large type on the right of the header bar. Default *Yes*. |
 
 > Weekly / monthly / yearly views were removed for now — only the daily change
 > is shown. See *How the daily change is measured* below.
