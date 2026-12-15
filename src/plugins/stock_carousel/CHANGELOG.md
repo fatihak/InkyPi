@@ -1,5 +1,14 @@
 # Stock Carousel — Changelog
 
+## 1.0.19
+
+- **Fixed: volume bars were invisible on the e-ink display.** Their pale
+  green/red tints washed out to white; they now use the same green and red as
+  the candlesticks.
+- **Fixed: the header's up/down arrow and change/percent text didn't show on
+  e-ink.** The pastel green/red is now a strong, fully saturated green
+  `(0,200,0)` / red `(255,0,0)`.
+
 ## 1.0.18
 
 - **1% white margin on every side** so the layout sits comfortably inside the

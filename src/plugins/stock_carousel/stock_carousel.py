@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.0.18"
+__version__ = "1.0.19"
 
 logger = logging.getLogger(__name__)
 
@@ -84,8 +84,10 @@ GRID_GREY = (223, 223, 223)
 ROW_GREY = (208, 208, 208)
 UP_GREEN = (28, 160, 60)
 DOWN_RED = (210, 45, 45)
-HEADER_UP = (90, 220, 130)
-HEADER_DOWN = (255, 120, 120)
+# Header arrow + change text on the black bar: pure, fully saturated green/red
+# so they map straight onto e-ink inks (the old pastel tints washed out).
+HEADER_UP = (0, 200, 0)
+HEADER_DOWN = (255, 0, 0)
 # Blank margin on every side of the image, as a fraction of width/height, so the
 # layout isn't tucked under the photo-frame edge.
 FRAME_INSET = 0.01
@@ -97,10 +99,10 @@ MA200_COLOR = (0, 0, 128)
 # stock_tracker's sparkline (not used for candlesticks or the MA overlays).
 LINE_FILL_UP = (215, 238, 215)
 LINE_FILL_DOWN = (238, 215, 215)
-# Traded-volume bars: muted so the thin strip below the price chart doesn't
-# compete with the candles/line for attention.
-VOLUME_UP = (150, 200, 150)
-VOLUME_DOWN = (225, 150, 150)
+# Traded-volume bars use the exact candle colours: the earlier muted tints
+# (150,200,150) / (225,150,150) quantised away to white on the e-ink panel.
+VOLUME_UP = UP_GREEN
+VOLUME_DOWN = DOWN_RED
 
 CURRENCY_SYMBOLS = {
     "USD": "$", "GBP": "£", "EUR": "€", "JPY": "¥", "CNY": "¥",
