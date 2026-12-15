@@ -1,0 +1,47 @@
+<!-- Save as: ~/InkyPi/src/plugins/stock_tracker/settings.html -->
+<div class="plugin-settings">
+    <div style="padding: 15px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+        <h4 style="margin-top: 0; color: #0f172a; font-family: sans-serif;">📊 Premium Market Radar</h4>
+        <p style="color: #64748b; font-size: 13px; line-height: 1.5; font-family: sans-serif; margin-bottom: 15px;">
+            Configure up to 5 custom market tickers and custom display names.
+        </p>
+
+        <div style="display: flex; flex-direction: column; gap: 10px; font-family: sans-serif;">
+            <!-- Column Labels Header -->
+            <div style="display: flex; gap: 10px; font-weight: bold; font-size: 12px; color: #475569; margin-bottom: 2px;">
+                <div style="flex: 1;">Ticker Symbol</div>
+                <div style="flex: 1;">Display Name</div>
+            </div>
+
+            <!-- Asset 1 -->
+            <div style="display: flex; gap: 10px;">
+                <input type="text" name="ticker_1" placeholder="e.g., ^GSPC" value="{{ settings.ticker_1 if settings and settings.ticker_1 else '^GSPC' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                <input type="text" name="name_1" placeholder="e.g., S&P 500" value="{{ settings.name_1 if settings and settings.name_1 else 'S&P 500' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            <!-- Asset 2 -->
+            <div style="display: flex; gap: 10px;">
+                <input type="text" name="ticker_2" placeholder="e.g., ^NDX" value="{{ settings.ticker_2 if settings and settings.ticker_2 else '^NDX' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                <input type="text" name="name_2" placeholder="e.g., Nasdaq 100" value="{{ settings.name_2 if settings and settings.name_2 else 'Nasdaq 100' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            <!-- Asset 3 -->
+            <div style="display: flex; gap: 10px;">
+                <input type="text" name="ticker_3" placeholder="e.g., ^FTSE" value="{{ settings.ticker_3 if settings and settings.ticker_3 else '^FTSE' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                <input type="text" name="name_3" placeholder="e.g., FTSE 100" value="{{ settings.name_3 if settings and settings.name_3 else 'FTSE 100' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            <!-- Asset 4 -->
+            <div style="display: flex; gap: 10px;">
+                <input type="text" name="ticker_4" placeholder="e.g., GC=F" value="{{ settings.ticker_4 if settings and settings.ticker_4 else 'GC=F' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                <input type="text" name="name_4" placeholder="e.g., Gold" value="{{ settings.name_4 if settings and settings.name_4 else 'Gold' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            <!-- Asset 5 -->
+            <div style="display: flex; gap: 10px;">
+                <input type="text" name="ticker_5" placeholder="e.g., SI=F" value="{{ settings.ticker_5 if settings and settings.ticker_5 else 'SI=F' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                <input type="text" name="name_5" placeholder="e.g., Silver" value="{{ settings.name_5 if settings and settings.name_5 else 'Silver' }}" style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+        </div>
+    </div>
+</div>

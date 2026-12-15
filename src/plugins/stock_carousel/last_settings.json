@@ -1,0 +1,20 @@
+{
+  "ticker_1": "AAPL",
+  "name_1": "Apple Inc.",
+  "range_1": "ytd",
+  "chart_1": "candle",
+  "ma50_1": "true",
+  "ma200_1": "true",
+  "ticker_2": "MSFT",
+  "name_2": "Microsoft Corporation",
+  "range_2": "ytd",
+  "chart_2": "candle",
+  "ma50_2": "true",
+  "ma200_2": "true",
+  "ticker_3": "^GSPC",
+  "name_3": "S&P 500 Index",
+  "range_3": "ytd",
+  "chart_3": "candle",
+  "ma50_3": "true",
+  "ma200_3": "true"
+}

@@ -1,0 +1,199 @@
+<div class="plugin-settings">
+    <div style="padding: 15px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+        <h4 style="margin-top: 0; color: #0f172a; font-family: sans-serif;">📊 Multi-Market Radar with Local Autocomplete</h4>
+        <p style="color: #64748b; font-size: 13px; line-height: 1.5; font-family: sans-serif; margin-bottom: 15px;">
+            Type a company name (e.g., <em>Shell</em>, <em>Nvidia</em>, <em>DAX</em>, <em>Gold</em>) or symbol to see live suggestions.
+        </p>
+
+        <div style="display: flex; flex-direction: column; gap: 12px; font-family: sans-serif;">
+            <div style="display: flex; gap: 10px; font-weight: bold; font-size: 12px; color: #475569; margin-bottom: 2px;">
+                <div style="flex: 1;">Ticker Symbol (Search Company/Index)</div>
+                <div style="flex: 1;">Display Name</div>
+            </div>
+
+            <!-- Asset 1 -->
+            <div style="display: flex; gap: 10px; position: relative;">
+                <div style="flex: 1; position: relative;">
+                    <input type="text" id="ticker_1" name="ticker_1" placeholder="Search e.g. S&P 500 or AAPL" 
+                           value="{{ settings.ticker_1 if settings and settings.ticker_1 else '^GSPC' }}" 
+                           oninput="handleLiveSearch(this, 'results_1', 'name_1')"
+                           autocomplete="off"
+                           style="width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                    <div id="results_1" class="search-dropdown"></div>
+                </div>
+                <input type="text" id="name_1" name="name_1" placeholder="Display Name" 
+                       value="{{ settings.name_1 if settings and settings.name_1 else 'S&P 500' }}" 
+                       style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            <!-- Asset 2 -->
+            <div style="display: flex; gap: 10px; position: relative;">
+                <div style="flex: 1; position: relative;">
+                    <input type="text" id="ticker_2" name="ticker_2" placeholder="Search e.g. Shell or SHEL.L" 
+                           value="{{ settings.ticker_2 if settings and settings.ticker_2 else 'SHEL.L' }}" 
+                           oninput="handleLiveSearch(this, 'results_2', 'name_2')"
+                           autocomplete="off"
+                           style="width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                    <div id="results_2" class="search-dropdown"></div>
+                </div>
+                <input type="text" id="name_2" name="name_2" placeholder="Display Name" 
+                       value="{{ settings.name_2 if settings and settings.name_2 else 'Shell (LSE)' }}" 
+                       style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            <!-- Asset 3 -->
+            <div style="display: flex; gap: 10px; position: relative;">
+                <div style="flex: 1; position: relative;">
+                    <input type="text" id="ticker_3" name="ticker_3" placeholder="Search e.g. DAX or ^GDAXI" 
+                           value="{{ settings.ticker_3 if settings and settings.ticker_3 else '^GDAXI' }}" 
+                           oninput="handleLiveSearch(this, 'results_3', 'name_3')"
+                           autocomplete="off"
+                           style="width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                    <div id="results_3" class="search-dropdown"></div>
+                </div>
+                <input type="text" id="name_3" name="name_3" placeholder="Display Name" 
+                       value="{{ settings.name_3 if settings and settings.name_3 else 'DAX 40' }}" 
+                       style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            <!-- Asset 4 -->
+            <div style="display: flex; gap: 10px; position: relative;">
+                <div style="flex: 1; position: relative;">
+                    <input type="text" id="ticker_4" name="ticker_4" placeholder="Search e.g. Nvidia or NVDA" 
+                           value="{{ settings.ticker_4 if settings and settings.ticker_4 else 'AAPL' }}" 
+                           oninput="handleLiveSearch(this, 'results_4', 'name_4')"
+                           autocomplete="off"
+                           style="width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                    <div id="results_4" class="search-dropdown"></div>
+                </div>
+                <input type="text" id="name_4" name="name_4" placeholder="Display Name" 
+                       value="{{ settings.name_4 if settings and settings.name_4 else 'Apple Inc' }}" 
+                       style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+
+            <!-- Asset 5 -->
+            <div style="display: flex; gap: 10px; position: relative;">
+                <div style="flex: 1; position: relative;">
+                    <input type="text" id="ticker_5" name="ticker_5" placeholder="Search e.g. Gold or GC=F" 
+                           value="{{ settings.ticker_5 if settings and settings.ticker_5 else 'GC=F' }}" 
+                           oninput="handleLiveSearch(this, 'results_5', 'name_5')"
+                           autocomplete="off"
+                           style="width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+                    <div id="results_5" class="search-dropdown"></div>
+                </div>
+                <input type="text" id="name_5" name="name_5" placeholder="Display Name" 
+                       value="{{ settings.name_5 if settings and settings.name_5 else 'Gold' }}" 
+                       style="flex: 1; padding: 6px; border: 1px solid #cbd5e1; border-radius: 4px;">
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+.search-dropdown {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 0 0 6px 6px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    z-index: 999;
+    max-height: 200px;
+    overflow-y: auto;
+}
+.search-dropdown div {
+    padding: 8px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    border-bottom: 1px solid #f1f5f9;
+}
+.search-dropdown div:hover {
+    background-color: #f1f5f9;
+    color: #2563eb;
+}
+.search-dropdown .status-msg {
+    color: #94a3b8;
+    font-style: italic;
+    cursor: default;
+}
+</style>
+
+<script>
+// Built-in dataset for zero-latency, offline-safe lookup
+var MARKET_DATASET = [
+    // Major Global Indices
+    { symbol: "^GSPC", name: "S&P 500 Index", exch: "INDEX" },
+    { symbol: "^FTSE", name: "FTSE 100 Index", exch: "INDEX" },
+    { symbol: "^GDAXI", name: "DAX 40 Index", exch: "INDEX" },
+    { symbol: "^NDX", name: "Nasdaq 100", exch: "INDEX" },
+    { symbol: "^DJI", name: "Dow Jones Industrial Average", exch: "INDEX" },
+    { symbol: "^N225", name: "Nikkei 225", exch: "INDEX" },
+
+    // Commodities & Metals
+    { symbol: "GC=F", name: "Gold Futures", exch: "COMMODITY" },
+    { symbol: "SI=F", name: "Silver Futures", exch: "COMMODITY" },
+    { symbol: "CL=F", name: "Crude Oil Crude", exch: "COMMODITY" },
+
+    // UK Blue Chips (LSE)
+    { symbol: "SHEL.L", name: "Shell plc", exch: "LSE" },
+    { symbol: "BP.L", name: "BP plc", exch: "LSE" },
+    { symbol: "BARC.L", name: "Barclays PLC", exch: "LSE" },
+    { symbol: "AZN.L", name: "AstraZeneca PLC", exch: "LSE" },
+    { symbol: "HSBA.L", name: "HSBC Holdings plc", exch: "LSE" },
+    { symbol: "LLOY.L", name: "Lloyds Banking Group", exch: "LSE" },
+
+    // US Tech & Major Equities
+    { symbol: "AAPL", name: "Apple Inc.", exch: "NASDAQ" },
+    { symbol: "NVDA", name: "NVIDIA Corporation", exch: "NASDAQ" },
+    { symbol: "MSFT", name: "Microsoft Corporation", exch: "NASDAQ" },
+    { symbol: "AMZN", name: "Amazon.com Inc.", exch: "NASDAQ" },
+    { symbol: "GOOGL", name: "Alphabet Inc. (Google)", exch: "NASDAQ" },
+    { symbol: "META", name: "Meta Platforms Inc.", exch: "NASDAQ" },
+    { symbol: "TSLA", name: "Tesla Inc.", exch: "NASDAQ" }
+];
+
+function handleLiveSearch(inputElem, resultsDivId, nameInputId) {
+    var query = inputElem.value.trim().toLowerCase();
+    var resultsContainer = document.getElementById(resultsDivId);
+    
+    if (query.length < 1) {
+        resultsContainer.style.display = 'none';
+        resultsContainer.innerHTML = '';
+        return;
+    }
+
+    // Filter local dataset instantly by name or symbol
+    var matches = MARKET_DATASET.filter(function(item) {
+        return item.symbol.toLowerCase().indexOf(query) !== -1 || 
+               item.name.toLowerCase().indexOf(query) !== -1;
+    });
+
+    resultsContainer.style.display = 'block';
+    resultsContainer.innerHTML = '';
+
+    if (matches.length > 0) {
+        matches.slice(0, 6).forEach(function(item) {
+            var el = document.createElement('div');
+            el.innerHTML = '<strong>' + item.symbol + '</strong> - ' + item.name + '<span style="color:#64748b; font-size:11px;"> (' + item.exch + ')</span>';
+            
+            el.onclick = function() {
+                inputElem.value = item.symbol;
+                document.getElementById(nameInputId).value = item.name;
+                resultsContainer.style.display = 'none';
+            };
+            resultsContainer.appendChild(el);
+        });
+    } else {
+        resultsContainer.innerHTML = '<div class="status-msg">Press Save to use typed ticker</div>';
+    }
+}
+
+document.addEventListener('click', function(e) {
+    if (!e.target.closest('.plugin-settings')) {
+        document.querySelectorAll('.search-dropdown').forEach(function(el) { el.style.display = 'none'; });
+    }
+});
+</script>
