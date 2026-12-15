@@ -38,7 +38,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 logger = logging.getLogger(__name__)
 
@@ -735,11 +735,11 @@ class StockHeatmap(BasePlugin):
             pct_txt = f"{item.get('count', 0)} holdings"
         elif pct is not None:
             pct_txt = f"{pct:+.2f}%"
-        psize = int(max(6, min(13, th * 0.18, tw * 0.22)))
-        pfont = _load_font(psize)
+        psize = int(max(7, min(17, th * 0.22, tw * 0.28)))
+        pfont = _load_font(psize, bold=True)
         pct_colour = _pct_text_colour(pct, cap) if has_change else colour
 
-        arrow_size = max(5, int(psize * 0.62))
+        arrow_size = max(6, int(psize * 0.7))
         arrow_gap = 3
         arrow_w = (arrow_size + arrow_gap) if has_change else 0
 

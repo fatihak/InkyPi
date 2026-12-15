@@ -1,5 +1,19 @@
 # Stock Heatmap — Changelog
 
+## 1.3.1
+
+- The percentage/arrow are bigger again (`psize` cap 13→17 px) and the
+  percentage text is now **bold** (`pfont` was built without `bold=True` -
+  it was rendering as the regular weight, thinner than it looked next to
+  the always-bold ticker). Arrow size bumped to match (multiplier
+  0.62→0.7 of `psize`).
+- Confirmed with the user that most tiles reading as grey/no-data (not a
+  display-size issue) lines up with `MAX_PLAUSIBLE_DAILY_PCT` (1.3.0)
+  correctly discarding bad data on a wide scale, not a couple of isolated
+  stock splits - that points to a systemic issue (most likely GBX/GBP unit
+  handling for UK-listed holdings) still being tracked down; see
+  `_period_change`'s warning log for affected tickers in the meantime.
+
 ## 1.3.0
 
 - **Sanity-checks the daily change.** A real equity essentially never moves
