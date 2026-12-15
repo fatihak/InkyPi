@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.0.14"
+__version__ = "1.0.15"
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,6 @@ DEFAULT_STOCKS = [
 # --- Colours (saturated so they quantise cleanly onto the 7-colour e-ink palette) ---
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
-GREY = (110, 110, 110)
 GRID_GREY = (223, 223, 223)
 ROW_GREY = (208, 208, 208)
 UP_GREEN = (28, 160, 60)
@@ -329,7 +328,7 @@ def _draw_price_axis(draw, plot_box, label_x, y_min, y_max, font, currency, step
         py = _y_of(val, y_min, y_max, y0, y1)
         draw.line([(x0, py), (x1, py)], fill=GRID_GREY, width=1)
         _draw_right(draw, label_x, py - font.size // 2, _format_price(val, currency),
-                    font, GREY)
+                    font, BLACK)
 
 
 def _draw_time_axis(draw, plot_box, times, range_key, font, n_ticks):
@@ -355,7 +354,7 @@ def _draw_time_axis(draw, plot_box, times, range_key, font, n_ticks):
             tx = x1 - tw
         else:
             tx = px - tw / 2
-        draw.text((tx, y1 + 3), label, font=font, fill=GREY)
+        draw.text((tx, y1 + 3), label, font=font, fill=BLACK)
 
 
 def _draw_candles(draw, plot_box, candles, y_min, y_max):
@@ -800,7 +799,7 @@ class StockCarousel(BasePlugin):
                   font=f_msg, fill=DOWN_RED)
         draw.text((14, height // 2 + 12),
                   "Check the ticker symbol, or the network connection.",
-                  font=f_small, fill=GREY)
+                  font=f_small, fill=BLACK)
         _draw_right(draw, width - 12, height - 20, f"{idx + 1} / {count}",
                    _load_font(12, bold=True), BLACK)
 
@@ -946,14 +945,14 @@ class StockCarousel(BasePlugin):
             r, c = divmod(i, stat_cols)
             cx = pad + c * cell_w
             cy = stats_top + r * stat_row_h
-            draw.text((cx, cy), label, font=f_lab, fill=GREY)
+            draw.text((cx, cy), label, font=f_lab, fill=BLACK)
             draw.text((cx, cy + val_offset), value, font=f_val, fill=color)
 
         # ----------------------------- footer -------------------------- #
         footer_y = height - footer_h + 3
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
         draw.text((pad, footer_y), f"as of {stamp}   |   Yahoo Finance (delayed)",
-                  font=f_small, fill=GREY)
+                  font=f_small, fill=BLACK)
         _draw_right(draw, width - pad, footer_y - 1, f"{idx + 1} / {count}", f_counter, BLACK)
 
     @staticmethod

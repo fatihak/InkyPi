@@ -1,5 +1,12 @@
 # Stock Carousel — Changelog
 
+## 1.0.15
+
+- **Fixed: grey text disappeared on the e-ink display.** The mid-grey
+  `(110,110,110)` used for the stat-grid labels, axis price/date labels, footer
+  and error-page text quantised away to white on the 7-colour panel. All of it
+  is now drawn in black.
+
 ## 1.0.14
 
 - **Fixed: stat-grid rows were nearly touching** — a value could sit right up
