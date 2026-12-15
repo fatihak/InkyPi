@@ -15,7 +15,7 @@ it represents and coloured by its **daily** price change.
 - Everything is drawn in the e-ink panel's own pure inks (red, green, yellow,
   black, white), so nothing turns into orange or speckled shades on the panel.
 - Each position is a tile. Larger tiles show the ticker and the percentage
-  change (in black, or white on the strongest red/green tiles) with a small
+  change (in black, or white on the stronger red/green tiles, from about ±3.6%) with a small
   up/down triangle; the text shrinks on smaller tiles and
   is dropped on the tiniest.
 - The smallest holdings that together make up 25% of your portfolio's value are

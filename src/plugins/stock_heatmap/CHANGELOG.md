@@ -1,5 +1,11 @@
 # Stock Heatmap — Changelog
 
+## 1.8.3
+
+- White text now starts on mid-to-high movers: `TILE_WHITE_TEXT_FROM` lowered
+  from 0.90 to 0.864 coverage, i.e. from about ±4.5% to about ±3.6% (15% of
+  the colour scale lower).
+
 ## 1.8.2
 
 - **White text is back on the strongest tiles.** Ticker, percentage and arrow

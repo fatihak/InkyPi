@@ -43,7 +43,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.8.2"
+__version__ = "1.8.3"
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +106,7 @@ TILE_OTHERS = INK_WHITE           # the grouped "OTHERS" tile
 TILE_OUTLINE = INK_BLACK          # every tile's border
 TILE_TEXT = INK_BLACK
 TILE_TEXT_ON_STRONG = INK_WHITE
-TILE_WHITE_TEXT_FROM = 0.90       # coverage from which text is white (~ +-4.5% at cap 6)
+TILE_WHITE_TEXT_FROM = 0.864      # coverage from which text is white (~ +-3.6% at cap 6)
 TILE_MIN_COVER = 0.72             # ink coverage for the smallest move
 TILE_MAX_COVER = 0.96             # ink coverage at +-cap (just short of solid)
 DEFAULT_CAP = 6.0                 # % change that maps to TILE_MAX_COVER
