@@ -1,5 +1,10 @@
 # Stock Carousel — Changelog
 
+## 1.0.18
+
+- **1% white margin on every side** so the layout sits comfortably inside the
+  photo frame instead of running right up to the bezel (8px / 5px at 800×480).
+
 ## 1.0.17
 
 - **Bigger text** for easier reading on the e-ink panel: every font is up a

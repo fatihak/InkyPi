@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.0.17"
+__version__ = "1.0.18"
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,9 @@ UP_GREEN = (28, 160, 60)
 DOWN_RED = (210, 45, 45)
 HEADER_UP = (90, 220, 130)
 HEADER_DOWN = (255, 120, 120)
+# Blank margin on every side of the image, as a fraction of width/height, so the
+# layout isn't tucked under the photo-frame edge.
+FRAME_INSET = 0.01
 # Moving averages are always drawn as lines: 50-day = dark burgundy, 200-day = navy.
 # Kept dark so they survive e-ink quantisation (the old pale purple/blue vanished).
 MA50_COLOR = (128, 0, 32)
@@ -772,6 +775,13 @@ class StockCarousel(BasePlugin):
             except Exception:
                 pass
 
+        # Everything is drawn onto an inner canvas inset FRAME_INSET (1%) on every
+        # side, then pasted centred onto a white full-size image, so nothing sits
+        # right against the edge of the physical photo frame.
+        canvas = Image.new("RGB", (width, height), WHITE)
+        mx = round(width * FRAME_INSET)
+        my = round(height * FRAME_INSET)
+        width, height = width - 2 * mx, height - 2 * my
         image = Image.new("RGB", (width, height), WHITE)
         draw = ImageDraw.Draw(image)
 
@@ -784,10 +794,10 @@ class StockCarousel(BasePlugin):
 
         if not data:
             self._draw_error(draw, width, height, current, idx, len(stocks))
-            return image
-
-        self._render(image, draw, width, height, data, current["chart"], idx, len(stocks))
-        return image
+        else:
+            self._render(image, draw, width, height, data, current["chart"], idx, len(stocks))
+        canvas.paste(image, (mx, my))
+        return canvas
 
     def _draw_error(self, draw, width, height, current, idx, count):
         f_sym = _load_font(20, bold=True)
