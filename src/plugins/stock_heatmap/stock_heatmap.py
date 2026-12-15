@@ -38,7 +38,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,10 @@ ENV_KEY = "STOCK_HEATMAP_SECRET"
 INSTRUMENTS_TTL = 24 * 60 * 60   # metadata/instruments is rate-limited to 1 req / 50 s
 HISTORY_KEEP_DAYS = 400          # dates retained in price_history.json
 STALE_AFTER_DAYS = 5            # a prior snapshot older than this is not a "daily" reference
+MAX_PLAUSIBLE_DAILY_PCT = 50.0   # a |change| beyond this in one day is treated as bad data,
+                                 # not a real move (a stock split, a Trading 212 currency-unit
+                                 # glitch between snapshots, or a stale ticker key reused by a
+                                 # different instrument) - see _period_change
 
 # The heatmap shows the daily price change only, from locally recorded prices.
 # Weekly / monthly / yearly can be re-added by keeping a longer `price_history`
@@ -72,12 +76,12 @@ CURRENCY_SYMBOLS = {
 # --- Day theme: light body + a solid dark header bar, chosen to quantise
 # cleanly onto the 7-colour e-ink palette and to read well in direct light,
 # unlike the original dark body (which the 7.3" Waveshare panel rendered
-# poorly). TILE_POS/TILE_NEG are unchanged from the dark theme - they were
-# already saturated enough to quantise to clean green/red on either body.
+# poorly). TILE_NEG is unchanged from the dark theme; TILE_POS was muted
+# down from the dark theme's much brighter "acid" green.
 BG = (255, 255, 255)
 HEADER_BG = (13, 15, 20)          # kept dark: a solid header bar is crisp on e-ink
 TILE_FLAT = (222, 224, 228)       # ~0 % change
-TILE_POS = (28, 192, 84)          # at +cap  (saturated so it quantises to clean green)
+TILE_POS = (58, 150, 88)          # at +cap  (muted - was a much brighter "acid" green)
 TILE_NEG = (220, 40, 40)          # at -cap  (saturated so it quantises to clean red)
 TILE_UNKNOWN = (233, 234, 237)    # no change data at all
 TILE_OTHERS = (227, 229, 233)     # the grouped "OTHERS" tile
@@ -414,7 +418,13 @@ def _period_change(history, ticker, current_price, today, lookback_days=1):
     price on a date at least ``lookback_days`` before ``today``.
 
     ``None`` when there is no usable prior snapshot (first run, a newly-opened
-    position, or the last snapshot is older than ``STALE_AFTER_DAYS``).
+    position, or the last snapshot is older than ``STALE_AFTER_DAYS``), or when
+    the computed change is beyond ``MAX_PLAUSIBLE_DAILY_PCT`` - a real equity
+    essentially never moves that much in one day, so a figure like "+402%" is
+    bad data (most likely a stock split, since Trading 212 prices aren't
+    split-adjusted retroactively in our own history; a day where the API
+    briefly reported the price in a different unit is another candidate) -
+    showing nothing is better than showing a number that can't be real.
     """
     if not current_price or current_price <= 0:
         return None
@@ -441,7 +451,15 @@ def _period_change(history, ticker, current_price, today, lookback_days=1):
             return None
     except ValueError:
         return None
-    return (current_price - prev_price) / prev_price * 100.0
+
+    pct = (current_price - prev_price) / prev_price * 100.0
+    if abs(pct) > MAX_PLAUSIBLE_DAILY_PCT:
+        logger.warning(
+            "[StockHeatmap] %s: implausible daily change %.2f%% (prev %.4g on %s, "
+            "now %.4g) - treating as bad data, showing no change",
+            ticker, pct, prev_price, prev_iso, current_price)
+        return None
+    return pct
 
 
 # --------------------------------------------------------------------------- #
@@ -721,7 +739,7 @@ class StockHeatmap(BasePlugin):
         pfont = _load_font(psize)
         pct_colour = _pct_text_colour(pct, cap) if has_change else colour
 
-        arrow_size = max(4, int(psize * 0.5))
+        arrow_size = max(5, int(psize * 0.62))
         arrow_gap = 3
         arrow_w = (arrow_size + arrow_gap) if has_change else 0
 

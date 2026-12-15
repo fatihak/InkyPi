@@ -1,5 +1,25 @@
 # Stock Heatmap — Changelog
 
+## 1.3.0
+
+- **Sanity-checks the daily change.** A real equity essentially never moves
+  more than `MAX_PLAUSIBLE_DAILY_PCT` (50%) in one day; a figure like
+  "+402.13%" was bad data getting through uncapped - most likely a stock
+  split (Trading 212 prices aren't split-adjusted retroactively in our own
+  `price_history.json`) or a day the API briefly reported a price in a
+  different unit. `_period_change()` now discards (returns `None`, same as
+  "no prior snapshot") any change beyond that bound and logs a warning with
+  the two prices and dates involved, so an affected ticker can still be
+  diagnosed from the logs. This does not change the (separate, and much more
+  common) case of tiles showing no percentage at all - that's a holding with
+  no prior snapshot yet (new position, or a gap longer than
+  `STALE_AFTER_DAYS`), which is expected and unaffected by this.
+- Muted `TILE_POS`, the tile-area "up" green - it read as an overly bright
+  "acid" green in practice. `TILE_NEG` (red) was left alone.
+- The up/down triangle is slightly bigger again (still smaller than the very
+  first version of this feature, just not as small as the immediately
+  preceding one).
+
 ## 1.2.0
 
 - Switched from the original dark body to a **light ("day mode") body** -

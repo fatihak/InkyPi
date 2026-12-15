@@ -77,6 +77,9 @@ Keys are environment-specific: generate the key while the app is in the same mod
   builds up.
 - A position opened today has no prior snapshot, so it shows no percentage until
   the next update.
+- A change bigger than 50% in a single day is treated as bad data (most often
+  a stock split - the recorded price history isn't split-adjusted) rather
+  than shown, so that tile shows no percentage until a fresh baseline builds.
 - `price_history.json` keeps the last ~400 dates and is safe to delete (it just
   rebuilds, losing history).
 
