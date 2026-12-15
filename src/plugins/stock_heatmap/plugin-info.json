@@ -4,6 +4,6 @@
   "name": "Stock Portfolio",
   "display_name": "Stock Heatmap",
   "description": "Trading 212 portfolio as a proportional green/red exposure heatmap",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "disabled": false
 }

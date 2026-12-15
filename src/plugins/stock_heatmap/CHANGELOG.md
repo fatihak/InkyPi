@@ -1,5 +1,16 @@
 # Stock Heatmap — Changelog
 
+## 1.3.2
+
+- The percentage now **shrinks to fit** instead of being one fixed size that
+  either fits or is hidden entirely. Previously a tile's percentage was
+  computed once from `th`/`tw` fractions with no further backing off, so two
+  differently-sized tiles that both had perfectly valid data could end up one
+  showing its percentage and the other not - which looked like (but wasn't) a
+  data problem, since a tile only has colour at all when `pct` is not `None`
+  (`_change_colour` maps `None` to `TILE_UNKNOWN`, grey). Mirrors the shrink
+  loop the ticker label already used.
+
 ## 1.3.1
 
 - The percentage/arrow are bigger again (`psize` cap 13→17 px) and the

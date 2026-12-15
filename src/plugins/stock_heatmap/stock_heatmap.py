@@ -38,7 +38,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from plugins.base_plugin.base_plugin import BasePlugin
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
 
 logger = logging.getLogger(__name__)
 
@@ -735,13 +735,29 @@ class StockHeatmap(BasePlugin):
             pct_txt = f"{item.get('count', 0)} holdings"
         elif pct is not None:
             pct_txt = f"{pct:+.2f}%"
-        psize = int(max(7, min(17, th * 0.22, tw * 0.28)))
-        pfont = _load_font(psize, bold=True)
-        pct_colour = _pct_text_colour(pct, cap) if has_change else colour
-
-        arrow_size = max(6, int(psize * 0.7))
         arrow_gap = 3
-        arrow_w = (arrow_size + arrow_gap) if has_change else 0
+
+        def _arrow_w(size):
+            return (max(6, int(size * 0.7)) + arrow_gap) if has_change else 0
+
+        # Percentage: same shrink-to-fit approach as the ticker above, starting
+        # from a larger "ideal" size and backing off only as far as this tile
+        # actually needs. Without this, a single size computed from th/tw
+        # fractions either fits every tile that size would allow or shows
+        # nothing at all - so a tile with genuinely valid data (anything
+        # coloured, since a grey tile already means no data) could end up
+        # hiding its percentage purely because it's a little smaller than its
+        # greener neighbour, not because the data is missing.
+        psize = int(max(6, min(17, th * 0.22, tw * 0.28)))
+        pfont = _load_font(psize, bold=True)
+        if pct_txt is not None:
+            while psize > 6 and _arrow_w(psize) + draw.textlength(pct_txt, font=pfont) > tw - 3:
+                psize -= 1
+                pfont = _load_font(psize, bold=True)
+
+        pct_colour = _pct_text_colour(pct, cap) if has_change else colour
+        arrow_size = max(6, int(psize * 0.7))
+        arrow_w = _arrow_w(psize)
 
         # Only add the percentage line when the ticker and it both fit stacked.
         show_pct = (pct_txt is not None
