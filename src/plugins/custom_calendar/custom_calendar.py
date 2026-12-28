@@ -3,6 +3,7 @@ import os
 import io
 import json
 import base64
+import hashlib
 import random
 import re
 import time
@@ -20,6 +21,7 @@ from plugins.base_plugin.base_plugin import BasePlugin
 from plugins.custom_calendar import calendar_renderer
 from utils.app_utils import resolve_path
 
+_events_cache = {}  # {url: (fingerprint, events)}
 _sprite_cache = {}  # {filepath: [(col, row), ...]}
 
 logger = logging.getLogger(__name__)
@@ -357,16 +359,28 @@ class CustomCalendar(BasePlugin):
             if text is None:
                 continue
             try:
-                cal = icalendar.Calendar.from_ical(self._drop_distant_events(text, start_dt, end_dt))
-                raw_events = recurring_ical_events.of(cal).between(start_dt, end_dt)
-                text_color = self.get_contrast_color(color)
-                for ev in raw_events:
-                    parsed = self.parse_event(ev, tz, color, text_color)
-                    if parsed:
-                        events.append(parsed)
+                text = self._drop_distant_events(text, start_dt, end_dt)
+                # Feeds restamp every event on each download; ignore that when
+                # checking whether anything really changed.
+                content = self._STAMP_RE.sub("", text) + f"{start_dt}{end_dt}{color}"
+                fingerprint = hashlib.sha256(content.encode()).digest()
+                cached = _events_cache.get(url)
+                if not cached or cached[0] != fingerprint:
+                    cached = (fingerprint, self._parse_calendar(text, tz, color, start_dt, end_dt))
+                    _events_cache[url] = cached
+                events.extend(cached[1])
             except Exception as e:
                 logger.error(f"Failed to parse calendar {url}: {e}")
         return events
+
+    def _parse_calendar(self, text, tz, color, start_dt, end_dt):
+        cal = icalendar.Calendar.from_ical(text)
+        text_color = self.get_contrast_color(color)
+        parsed = (
+            self.parse_event(ev, tz, color, text_color)
+            for ev in recurring_ical_events.of(cal).between(start_dt, end_dt)
+        )
+        return [ev for ev in parsed if ev]
 
     def parse_event(self, event, tz, color, text_color):
         try:
@@ -421,27 +435,47 @@ class CustomCalendar(BasePlugin):
             return None
 
     _EVENT_RE = re.compile(r"^BEGIN:VEVENT\r?\n.*?^END:VEVENT[ \t]*(?:\r?\n|\Z)", re.S | re.M)
-    _REPEAT_RE = re.compile(r"^(?:RRULE|RDATE|RECURRENCE-ID|DURATION)[;:]", re.M)
+    _UNUSUAL_RE = re.compile(r"^(?:RDATE|DURATION)[;:]|RANGE=", re.M)
+    _RULE_RE = re.compile(r"^RRULE[;:]", re.M)
+    _UNTIL_RE = re.compile(r"^RRULE[;:][^\r\n]*UNTIL=(\d{8})", re.M)
+    _MOVED_RE = re.compile(r"^RECURRENCE-ID", re.M)
+    _MOVED_FROM_RE = re.compile(r"^RECURRENCE-ID[^:\r\n]*:(\d{8})", re.M)
+    _STAMP_RE = re.compile(r"^DTSTAMP[^\r\n]*\r?\n", re.M)
     _START_RE = re.compile(r"^DTSTART[^:\r\n]*:(\d{8})", re.M)
     _END_RE = re.compile(r"^DTEND[^:\r\n]*:(\d{8})", re.M)
 
     def _drop_distant_events(self, text, start_dt, end_dt):
-        """Cut one-off events nowhere near the visible days out of the ICS text.
+        """Cut events nowhere near the visible days out of the ICS text.
 
         Calendar feeds carry years of history, and parsing it is slow on a Pi.
-        Anything repeating or unusual is kept for the real parser to judge.
+        Anything unusual is kept for the real parser to judge.
         """
         # two spare days on each side cover any timezone difference
         first = (start_dt - timedelta(days=2)).strftime("%Y%m%d")
+        long_ago = (start_dt - timedelta(days=60)).strftime("%Y%m%d")
         last = (end_dt + timedelta(days=2)).strftime("%Y%m%d")
 
         def keep_or_drop(match):
             event = match.group(0)
             start = self._START_RE.search(event)
-            if not start or self._REPEAT_RE.search(event):
+            if not start or self._UNUSUAL_RE.search(event):
                 return event
-            end = self._END_RE.search(event) or start
-            return "" if start.group(1) > last or end.group(1) < first else event
+            if start.group(1) > last and not self._MOVED_RE.search(event):
+                return ""
+            end = (self._END_RE.search(event) or start).group(1)
+            if self._RULE_RE.search(event):
+                # A series that has finished. Allow for its last event being long.
+                until = self._UNTIL_RE.search(event)
+                return "" if until and until.group(1) < long_ago and end < long_ago else event
+            if self._MOVED_RE.search(event):
+                # One changed event of a series. It also cancels the original
+                # date, so both dates must be out of view.
+                moved_from = self._MOVED_FROM_RE.search(event)
+                if not moved_from:
+                    return event
+                away = start.group(1) > last or end < first
+                return "" if away and not long_ago <= moved_from.group(1) <= last else event
+            return "" if end < first else event
 
         return self._EVENT_RE.sub(keep_or_drop, text)
 
