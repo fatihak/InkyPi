@@ -287,23 +287,19 @@ html, body { height: 100%; overflow: hidden; }
   opacity: 0.8;
 }
 
-/* ── Now indicator ── */
-.cc-now-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: #ef4444;
-  z-index: 500;  /* above stacked events, which take z-index from paint order */
-  pointer-events: none;
+/* ── Current hour ── */
+/* the panel's own red and yellow, so they print solid instead of dithered */
+.cc-now-row {
+  background: rgb(231, 222, 35);
 }
 
-.cc-now-dot {
-  position: absolute;
-  left: -5px;
-  top: -4px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #ef4444;
+.cc-now-label {
+  flex: 1;
+  opacity: 1;
+  font-weight: 700;
+  color: #fff;
+  padding: 4px 4px 0;
+  align-self: flex-start;
+  background: linear-gradient(rgb(205, 36, 37), rgb(205, 36, 37)) no-repeat 0 0 / 100% calc(1em + 8px);
+  border-radius: 4px;
 }

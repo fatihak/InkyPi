@@ -2,8 +2,10 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 import pytz
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -32,7 +34,7 @@ def titles(plugin, text):
 def page(days, **weather):
     return {
         "day_name": "Monday", "full_date": "December 28, 2026", "weather": weather or None,
-        "days": days, "start_hour": 6, "end_hour": 22, "total_hours": 16, "now_hour": 17.0,
+        "days": days, "start_hour": 6, "end_hour": 22, "total_hours": 16, "now_hour": 17,
     }
 
 
@@ -94,7 +96,7 @@ def test_draws_any_title_at_any_size(plugin, size, title):
         f"SUMMARY:{title.replace(chr(10), chr(92) + 'n')}\r\nDTSTART;VALUE=DATE:20261228",
     )
     days = plugin.build_days([("url", "#b51a00")], [text], NOW, TZ, 16)
-    image = calendar_renderer.render(size, page(days), {})
+    image, _ = calendar_renderer.render_page(size, page(days), {})
     assert image.size == size and image.mode == "RGB"
 
 
@@ -120,6 +122,41 @@ def test_drawing_error_falls_back_to_chromium(plugin, monkeypatch):
     def broken(*args):
         raise ValueError("boom")
 
-    monkeypatch.setattr(calendar_renderer, "render", broken)
+    monkeypatch.setattr(calendar_renderer, "render_page", broken)
     monkeypatch.setattr(plugin, "render_image", lambda *args: "from chromium")
-    assert plugin.draw((800, 480), {}, {}, None) == "from chromium"
+    assert plugin.draw((800, 480), {}, {"catMode": "none"}) == "from chromium"
+
+
+def test_cats_only_move_when_the_rest_of_the_page_changes(plugin, monkeypatch):
+    drawn = []
+
+    def new_cats(settings):
+        drawn.append(1)
+        return Image.new("RGBA", (50, 50), (len(drawn) * 20, 0, 0, 255))
+
+    monkeypatch.setattr(plugin, "get_cat_image", new_cats)
+
+    def refresh(**changes):
+        days = plugin.build_days([], [], NOW, TZ, 16)
+        data = {**page(days, temp_f=49, feels_like_f=39, humidity=96, condition_text="Rain"), **changes}
+        return plugin.draw((1600, 1200), data, {"catMode": "room"}).tobytes()
+
+    first = refresh()
+    assert refresh() == first and len(drawn) == 1
+    next_hour = refresh(now_hour=18)
+    assert next_hour != first and len(drawn) == 2
+    warmer = {"temp_f": 50, "feels_like_f": 39, "humidity": 96, "condition_text": "Rain"}
+    refresh(now_hour=18, weather=warmer)
+    assert len(drawn) == 3
+
+
+def test_current_hour_is_highlighted_today_only(plugin):
+    def yellow_columns(hour):
+        data = {**page(plugin.build_days([], [], NOW, TZ, 16)), "now_hour": hour}
+        image, _ = calendar_renderer.render_page((1600, 1200), data, {})
+        pixels = np.array(image)
+        return np.flatnonzero((pixels == calendar_renderer.NOW_YELLOW).all(axis=2).any(axis=0))
+
+    columns = yellow_columns(17)
+    assert 738 <= columns.min() and columns.max() <= 906
+    assert not len(yellow_columns(3))  # outside the visible hours

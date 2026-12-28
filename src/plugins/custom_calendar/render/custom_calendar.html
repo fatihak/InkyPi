@@ -61,7 +61,7 @@
       <!-- Row 3: time grid -->
       <div class="cc-gutter cc-hours-gutter">
         {% for h in range(start_hour, end_hour) %}
-        <div class="cc-hour-label">
+        <div class="cc-hour-label{% if h == now_hour %} cc-now-label{% endif %}">
           {%- if h == 0 -%}12am
           {%- elif h < 12 -%}{{ h }}am
           {%- elif h == 12 -%}12pm
@@ -77,18 +77,8 @@
 
         <!-- hour rows: flex children that produce border-bottom grid lines -->
         {% for i in range(total_hours) %}
-        <div class="cc-hour-row"></div>
+        <div class="cc-hour-row{% if day.is_today and start_hour + i == now_hour %} cc-now-row{% endif %}"></div>
         {% endfor %}
-
-        <!-- now indicator snapped to hour line (today only) -->
-        {% if day.is_today %}
-        {%- set now_pct = (now_hour - start_hour) / total_hours * 100 -%}
-        {% if now_pct >= 0 and now_pct <= 100 %}
-        <div class="cc-now-line" style="top:{{ now_pct | round(2) }}%">
-          <div class="cc-now-dot"></div>
-        </div>
-        {% endif %}
-        {% endif %}
 
         <!-- timed events -->
         {% for ev in day.timed_events %}

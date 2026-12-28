@@ -18,7 +18,9 @@ logger = logging.getLogger(__name__)
 
 GRID = (0x99, 0x99, 0x99)
 PANEL_BORDER = (0xBB, 0xBB, 0xBB)
-NOW_RED = (0xEF, 0x44, 0x44)
+# The panel's own red and yellow, so they print solid instead of dithered
+NOW_RED = (205, 36, 37)
+NOW_YELLOW = (231, 222, 35)
 TODAY_BLUE = (37, 99, 235)
 
 GUTTER_W = 52
@@ -265,10 +267,11 @@ def _margin(settings, side):
         return 5.0
 
 
-def render(dimensions, data, settings, cat_image=None):
-    """Return the finished calendar as an RGB image.
+def render_page(dimensions, data, settings, has_picture=False):
+    """Draw everything except the picture in the bottom left.
 
-    `data` holds the same values the HTML template receives.
+    `data` holds the same values the HTML template receives. Returns the RGB
+    image and the box to pass to draw_picture (None without a picture).
     """
     width, height = dimensions
     vw = width / 100
@@ -288,12 +291,12 @@ def render(dimensions, data, settings, cat_image=None):
     bottom = min(height, height + _margin(settings, "top") - padding)
 
     split = left + 0.42 * (right - left)
-    _draw_left(image, data, cat_image, (left, top, split, bottom), vw, text_color)
+    picture_box = _draw_left(image, data, has_picture, (left, top, split, bottom), vw, text_color)
     _draw_grid(image, data, (split + 10, top, right, bottom), vw, text_color)
-    return image
+    return image, picture_box
 
 
-def _draw_left(image, data, cat_image, box, vw, color):
+def _draw_left(image, data, has_picture, box, vw, color):
     left, top, split, bottom = box
     _fill(image, split - 1, top, split, bottom, PANEL_BORDER)
 
@@ -312,11 +315,11 @@ def _draw_left(image, data, cat_image, box, vw, color):
     if data.get("weather"):
         y = _draw_weather(image, data["weather"], left, right, y + 18, vw, em, color)
 
-    if cat_image:
-        y += 6
-        _fill(image, left, y, right, y + 1, GRID)
-        y += 1 + 6 + 6
-        _draw_cat(image, cat_image, left, y, right, bottom - 8)
+    if not has_picture:
+        return None
+    y += 6
+    _fill(image, left, y, right, y + 1, GRID)
+    return left, y + 1 + 6 + 6, right, bottom - 8
 
 
 def _draw_weather(image, weather, left, right, y, vw, em, color):
@@ -362,14 +365,15 @@ def _draw_weather(image, weather, left, right, y, vw, em, color):
     return y
 
 
-def _draw_cat(image, cat_image, left, top, right, bottom):
-    """Fit the picture to the panel, aligned to its bottom left corner."""
-    scale = min((right - left) / cat_image.width, (bottom - top) / cat_image.height)
-    size = (round(cat_image.width * scale), round(cat_image.height * scale))
+def draw_picture(image, source, box):
+    """Fit the picture to the box, aligned to its bottom left corner."""
+    left, top, right, bottom = box
+    scale = min((right - left) / source.width, (bottom - top) / source.height)
+    size = (round(source.width * scale), round(source.height * scale))
     if size[0] < 1 or size[1] < 1:
         return
     # keep enlarged pixel art crisp
-    picture = cat_image.resize(size, Image.NEAREST if scale > 1 else Image.LANCZOS)
+    picture = source.resize(size, Image.NEAREST if scale > 1 else Image.LANCZOS)
     mask = picture if picture.mode == "RGBA" else None
     image.paste(picture, (round(left), round(bottom) - size[1]), mask)
 
@@ -430,12 +434,20 @@ def _draw_grid(image, data, box, vw, color):
     row_h = (bottom - grid_top) / total
     hour_style = TextStyle(0.85 * em, line_height=1.0)
     for i in range(total):
-        label = _hour_label(data["start_hour"] + i)
-        hour_style.draw(image, left, grid_top + i * row_h + 1, label, color, 0.75)
+        hour = data["start_hour"] + i
+        y = grid_top + i * row_h
+        if hour == data["now_hour"]:
+            _draw_now_label(image, left, y, _hour_label(hour), 0.85 * em)
+        else:
+            hour_style.draw(image, left, y + 1, _hour_label(hour), color, 0.75)
 
     for x, day in zip(columns, days):
         if day["is_today"]:
             _fill(image, x, grid_top, x + col_w, bottom, TODAY_BLUE, 0.05)
+            row = data["now_hour"] - data["start_hour"]
+            if 0 <= row < total:
+                y = grid_top + row * row_h
+                _fill(image, x + 1, y, x + col_w, y + row_h, NOW_YELLOW)
         for i in range(1, total + 1):
             line = round(grid_top + i * row_h)
             _fill(image, x + 1, line - 1, x + col_w, line, GRID)
@@ -446,15 +458,14 @@ def _draw_grid(image, data, box, vw, color):
         for event in day["timed_events"]:
             _draw_timed(image, event, data, (x + 1, grid_top, col_w - 1, column_h), em)
 
-    # Now line, above the events
-    now = (data["now_hour"] - data["start_hour"]) / total
-    if 0 <= now <= 1:
-        for x, day in zip(columns, days):
-            if day["is_today"]:
-                y = round(grid_top + now * column_h)
-                _fill(image, x + 1, y, x + col_w, y + 2, NOW_RED)
-                dot = (round(x + 1 - 5), y - 4)
-                image.paste(Image.new("RGB", (10, 10), NOW_RED), dot, _rounded_mask((10, 10), 5))
+
+def _draw_now_label(image, left, y, label, size):
+    """The current hour's label, as white text on a red pill."""
+    style = TextStyle(size, bold=True, line_height=1.0)
+    box = (left - 4, y, left + style.width(label) + 4, y + size + 8)
+    _paste_box(image, box, NOW_RED, 4, lambda tile, dx, dy: style.draw(
+        tile, left - dx, y + 4 - dy, label, (255, 255, 255)
+    ))
 
 
 def _draw_all_day(image, event, box, style):

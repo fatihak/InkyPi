@@ -22,6 +22,7 @@ from plugins.custom_calendar import calendar_renderer
 from utils.app_utils import resolve_path
 
 _events_cache = {}  # {url: (fingerprint, events)}
+_picture_cache = {}  # {page fingerprint: picture}, most recent last
 _sprite_cache = {}  # {filepath: [(col, row), ...]}
 
 logger = logging.getLogger(__name__)
@@ -75,11 +76,10 @@ class CustomCalendar(BasePlugin):
         downloaded = time.monotonic()
 
         time_mode = settings.get("timeMode", "fixed")
-        now_half = now.hour + (now.minute // 15) * 0.25
 
         if time_mode == "rolling":
             hours_display = max(4, min(24, int(settings.get("hoursDisplay") or 16)))
-            start_hour = max(0, int(now_half) - hours_display // 2)
+            start_hour = max(0, now.hour - hours_display // 2)
             end_hour = start_hour + hours_display
             if end_hour > 24:
                 end_hour = 24
@@ -91,9 +91,6 @@ class CustomCalendar(BasePlugin):
         days = self.build_days(urls_and_colors, calendar_texts, now, tz, end_hour - start_hour)
         parsed = time.monotonic()
 
-        cat_image = self.get_cat_image(settings)
-        cat_done = time.monotonic()
-
         template_params = {
             "day_name": now.strftime("%A"),
             "full_date": now.strftime("%B %-d, %Y"),
@@ -102,31 +99,54 @@ class CustomCalendar(BasePlugin):
             "start_hour": start_hour,
             "end_hour": end_hour,
             "total_hours": end_hour - start_hour,
-            "now_hour": now_half,
+            "now_hour": now.hour,
             "today_iso": now.date().isoformat(),
             "plugin_settings": settings,
         }
 
-        image = self.draw(dimensions, template_params, settings, cat_image)
+        image = self.draw(dimensions, template_params, settings)
         logger.info(
-            "Calendar timings: downloads %.1fs, events %.1fs, picture %.1fs, drawing %.1fs",
-            downloaded - started, parsed - downloaded, cat_done - parsed, time.monotonic() - cat_done,
+            "Calendar timings: downloads %.1fs, events %.1fs, drawing %.1fs",
+            downloaded - started, parsed - downloaded, time.monotonic() - parsed,
         )
         return image
 
-    def draw(self, dimensions, template_params, settings, cat_image):
+    def draw(self, dimensions, template_params, settings):
         """Draw with Pillow, or with Chromium for the cases that can't handle."""
         if calendar_renderer.supports(settings):
             try:
-                return calendar_renderer.render(dimensions, template_params, settings, cat_image)
+                has_picture = settings.get("catMode", "sprite") != "none"
+                image, box = calendar_renderer.render_page(dimensions, template_params, settings, has_picture)
+                picture = self.get_picture(settings, image.tobytes()) if has_picture else None
+                if picture:
+                    calendar_renderer.draw_picture(image, picture, box)
+                return image
             except Exception:
                 logger.exception("Direct drawing failed, falling back to Chromium")
 
-        template_params["cat_sprite"] = self._to_data_uri(cat_image)
+        page = json.dumps(template_params, sort_keys=True, default=str).encode()
+        template_params["cat_sprite"] = self._to_data_uri(self.get_picture(settings, page))
         image = self.render_image(dimensions, "custom_calendar.html", "custom_calendar.css", template_params)
         if not image:
             raise RuntimeError("Failed to render custom calendar.")
         return image
+
+    def get_picture(self, settings, page):
+        """Return the picture to show with this page (its content, as bytes).
+
+        The cats only move when something else on the page changes. Otherwise the
+        image comes out identical and InkyPi skips refreshing the screen.
+        """
+        if settings.get("catMode") == "album":
+            return self.get_cat_image(settings)
+
+        choice = f"{settings.get('catMode')}|{settings.get('catColor')}"
+        fingerprint = hashlib.sha256(page + choice.encode()).digest()
+        picture = _picture_cache.pop(fingerprint, None) or self.get_cat_image(settings)
+        _picture_cache[fingerprint] = picture
+        while len(_picture_cache) > 4:  # enough for several calendars in a playlist
+            del _picture_cache[next(iter(_picture_cache))]
+        return picture
 
     def _to_data_uri(self, image):
         if image is None:
