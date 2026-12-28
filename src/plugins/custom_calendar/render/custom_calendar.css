@@ -221,7 +221,8 @@ html, body { height: 100%; overflow: hidden; }
 }
 
 .cc-narrow .cc-event-time,
-.cc-tiny .cc-event-time {
+.cc-tiny .cc-event-time,
+.cc-clipped .cc-event-time {
   display: none;
 }
 
@@ -293,7 +294,7 @@ html, body { height: 100%; overflow: hidden; }
   right: 0;
   height: 2px;
   background: #ef4444;
-  z-index: 3;
+  z-index: 500;  /* above stacked events, which take z-index from paint order */
   pointer-events: none;
 }
 

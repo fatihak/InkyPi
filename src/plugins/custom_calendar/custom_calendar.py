@@ -4,8 +4,12 @@ import io
 import json
 import base64
 import random
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, date
 
+import numpy as np
 import pytz
 import requests
 import icalendar
@@ -13,6 +17,7 @@ import recurring_ical_events
 from PIL import Image, ImageColor, ImageOps
 
 from plugins.base_plugin.base_plugin import BasePlugin
+from plugins.custom_calendar import calendar_renderer
 from utils.app_utils import resolve_path
 
 _sprite_cache = {}  # {filepath: [(col, row), ...]}
@@ -57,7 +62,15 @@ class CustomCalendar(BasePlugin):
         tz = pytz.timezone(timezone)
         now = datetime.now(tz)
 
-        weather = self.fetch_weather(settings, now)
+        started = time.monotonic()
+        urls_and_colors = self.get_calendars(settings)
+        # The downloads mostly wait on the network, so run them side by side.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            weather_job = pool.submit(self.fetch_weather, settings, now)
+            calendar_jobs = [pool.submit(self.download_calendar, url) for url, _ in urls_and_colors]
+            weather = weather_job.result()
+            calendar_texts = [job.result() for job in calendar_jobs]
+        downloaded = time.monotonic()
 
         time_mode = settings.get("timeMode", "fixed")
         now_half = now.hour + (now.minute // 15) * 0.25
@@ -73,15 +86,16 @@ class CustomCalendar(BasePlugin):
             start_hour = max(0, min(23, int(settings.get("startHour") or 6)))
             end_hour = max(start_hour + 1, min(24, int(settings.get("endHour") or 22)))
 
-        days = self.build_days(settings, now, tz)
+        days = self.build_days(urls_and_colors, calendar_texts, now, tz, end_hour - start_hour)
+        parsed = time.monotonic()
 
-        cat_sprite = self.get_cat_sprite_b64(settings)
+        cat_image = self.get_cat_image(settings)
+        cat_done = time.monotonic()
 
         template_params = {
             "day_name": now.strftime("%A"),
             "full_date": now.strftime("%B %-d, %Y"),
             "weather": weather,
-            "cat_sprite": cat_sprite,
             "days": days,
             "start_hour": start_hour,
             "end_hour": end_hour,
@@ -91,10 +105,33 @@ class CustomCalendar(BasePlugin):
             "plugin_settings": settings,
         }
 
+        image = self.draw(dimensions, template_params, settings, cat_image)
+        logger.info(
+            "Calendar timings: downloads %.1fs, events %.1fs, picture %.1fs, drawing %.1fs",
+            downloaded - started, parsed - downloaded, cat_done - parsed, time.monotonic() - cat_done,
+        )
+        return image
+
+    def draw(self, dimensions, template_params, settings, cat_image):
+        """Draw with Pillow, or with Chromium for the cases that can't handle."""
+        if calendar_renderer.supports(settings):
+            try:
+                return calendar_renderer.render(dimensions, template_params, settings, cat_image)
+            except Exception:
+                logger.exception("Direct drawing failed, falling back to Chromium")
+
+        template_params["cat_sprite"] = self._to_data_uri(cat_image)
         image = self.render_image(dimensions, "custom_calendar.html", "custom_calendar.css", template_params)
         if not image:
             raise RuntimeError("Failed to render custom calendar.")
         return image
+
+    def _to_data_uri(self, image):
+        if image is None:
+            return None
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
     def fetch_weather(self, settings, now):
         lat = settings.get("latitude", "").strip()
@@ -163,11 +200,8 @@ class CustomCalendar(BasePlugin):
             elif icon == "02d": icon = "02n"
         return icon
 
-    def build_days(self, settings, now, tz):
-        today = now.date()
-        start_dt = tz.localize(datetime(today.year, today.month, today.day))
-        end_dt = start_dt + timedelta(days=5)
-
+    def get_calendars(self, settings):
+        """Return the configured calendars as (url, color) pairs."""
         calendar_urls = settings.get("calendarURLs[]") or []
         calendar_colors = settings.get("calendarColors[]") or []
         if isinstance(calendar_urls, str):
@@ -175,13 +209,18 @@ class CustomCalendar(BasePlugin):
         if isinstance(calendar_colors, str):
             calendar_colors = [calendar_colors]
 
-        urls_and_colors = [
+        return [
             (url.strip(), color)
             for url, color in zip(calendar_urls, calendar_colors)
             if url.strip()
         ]
 
-        all_events = self.fetch_all_events(urls_and_colors, tz, start_dt, end_dt)
+    def build_days(self, urls_and_colors, calendar_texts, now, tz, total_hours):
+        today = now.date()
+        start_dt = tz.localize(datetime(today.year, today.month, today.day))
+        end_dt = start_dt + timedelta(days=5)
+
+        all_events = self.parse_all_events(urls_and_colors, calendar_texts, tz, start_dt, end_dt)
 
         days = []
         for offset in range(5):
@@ -225,58 +264,69 @@ class CustomCalendar(BasePlugin):
                 "is_today": day_date == today,
                 "header": day_date.strftime("%a %-m/%-d"),
                 "all_day_events": all_day_events,
-                "timed_events": self.layout_lanes(timed_events),
+                "timed_events": self.layout_lanes(timed_events, total_hours),
             })
 
         return days
 
-    def layout_lanes(self, events):
-        """Give overlapping events side-by-side lanes instead of stacking them.
+    # Vertical room a title row needs, as a fraction of the visible day column.
+    # Two events may share a lane (the later one drawn over the earlier one's
+    # tail) only if their starts are at least this far apart, which keeps the
+    # covered event's title row on screen.
+    _STACK_GAP_FRAC = 0.055
 
-        Sorts by start time (longest first on ties), groups events into clusters
-        of transitively overlapping events, and assigns each a horizontal slice
-        of the day column via left_pct / width_pct.
+    def layout_lanes(self, events, total_hours):
+        """Lay out overlapping events without hiding any of their titles.
+
+        Events whose starts are far enough apart share a lane and simply overlap,
+        with the later one drawn on top — that keeps both at full width and only
+        costs the earlier event the tail it was not using for its title. Events
+        that start at nearly the same time cannot do that without burying a
+        title, so they split the column into side-by-side lanes instead.
         """
         events.sort(key=lambda e: (e["start_frac"], -e["end_frac"]))
+        min_gap = self._STACK_GAP_FRAC * total_hours
 
         cluster, cluster_end = [], None
         for ev in events:
             if cluster and ev["start_frac"] >= cluster_end:
-                self._place_cluster(cluster)
+                self._place_cluster(cluster, min_gap)
                 cluster, cluster_end = [], None
             cluster.append(ev)
             cluster_end = ev["end_frac"] if cluster_end is None else max(cluster_end, ev["end_frac"])
         if cluster:
-            self._place_cluster(cluster)
+            self._place_cluster(cluster, min_gap)
 
         return events
 
-    def _place_cluster(self, cluster):
-        lanes = []  # lanes[i] holds the end_frac of the last event placed in lane i
+    def _can_share(self, a, b, min_gap):
+        """True if two events can occupy the same horizontal space."""
+        # No time overlap at all, so nothing to hide.
+        if a["start_frac"] >= b["end_frac"] or b["start_frac"] >= a["end_frac"]:
+            return True
+        # They overlap, but far enough apart vertically that the one drawn on
+        # top starts below the other's title row.
+        return abs(a["start_frac"] - b["start_frac"]) >= min_gap
+
+    def _place_cluster(self, cluster, min_gap):
+        lanes = []  # lanes[i] holds the events placed in lane i
         for ev in cluster:
-            for i, lane_end in enumerate(lanes):
-                # back-to-back events (end == start) do not overlap
-                if ev["start_frac"] >= lane_end:
-                    ev["lane"] = i
-                    lanes[i] = ev["end_frac"]
+            for lane in lanes:
+                if all(self._can_share(ev, other, min_gap) for other in lane):
+                    lane.append(ev)
+                    ev["lane"] = lanes.index(lane)
                     break
             else:
                 ev["lane"] = len(lanes)
-                lanes.append(ev["end_frac"])
+                lanes.append([ev])
 
         lane_count = len(lanes)
         lane_width = 100.0 / lane_count
         for ev in cluster:
-            # widen rightward across any lanes that hold nothing overlapping this event
+            # widen rightward across lanes holding nothing this event would bury
             span = 1
             for i in range(ev["lane"] + 1, lane_count):
-                if any(
-                    other is not ev
-                    and other["lane"] == i
-                    and other["start_frac"] < ev["end_frac"]
-                    and other["end_frac"] > ev["start_frac"]
-                    for other in cluster
-                ):
+                if not all(self._can_share(ev, other, min_gap) for other in lanes[i]):
                     break
                 span += 1
 
@@ -290,11 +340,24 @@ class CustomCalendar(BasePlugin):
             else:
                 ev["width_class"] = ""
 
-    def fetch_all_events(self, urls_and_colors, tz, start_dt, end_dt):
+            # How much of this event stays uncovered by whatever stacks on top
+            # of it. If that band only has room for the title, drop the time row
+            # rather than let it render half-buried.
+            covering = [
+                other["start_frac"]
+                for other in lanes[ev["lane"]]
+                if other is not ev and ev["start_frac"] < other["start_frac"] < ev["end_frac"]
+            ]
+            if covering and (min(covering) - ev["start_frac"]) < 2 * min_gap:
+                ev["width_class"] = (ev["width_class"] + " cc-clipped").strip()
+
+    def parse_all_events(self, urls_and_colors, calendar_texts, tz, start_dt, end_dt):
         events = []
-        for url, color in urls_and_colors:
+        for (url, color), text in zip(urls_and_colors, calendar_texts):
+            if text is None:
+                continue
             try:
-                cal = self.fetch_calendar(url)
+                cal = icalendar.Calendar.from_ical(self._drop_distant_events(text, start_dt, end_dt))
                 raw_events = recurring_ical_events.of(cal).between(start_dt, end_dt)
                 text_color = self.get_contrast_color(color)
                 for ev in raw_events:
@@ -302,7 +365,7 @@ class CustomCalendar(BasePlugin):
                     if parsed:
                         events.append(parsed)
             except Exception as e:
-                logger.error(f"Failed to fetch/parse calendar {url}: {e}")
+                logger.error(f"Failed to parse calendar {url}: {e}")
         return events
 
     def parse_event(self, event, tz, color, text_color):
@@ -345,12 +408,42 @@ class CustomCalendar(BasePlugin):
             logger.warning(f"Failed to parse event: {e}")
             return None
 
-    def fetch_calendar(self, url):
+    def download_calendar(self, url):
+        """Return the calendar's ICS text, or None if it can't be downloaded."""
         if url.startswith("webcal://"):
             url = url.replace("webcal://", "https://")
-        response = requests.get(url, timeout=30)
-        response.raise_for_status()
-        return icalendar.Calendar.from_ical(response.text)
+        try:
+            response = requests.get(url, timeout=30)
+            response.raise_for_status()
+            return response.text
+        except Exception as e:
+            logger.error(f"Failed to fetch calendar {url}: {e}")
+            return None
+
+    _EVENT_RE = re.compile(r"^BEGIN:VEVENT\r?\n.*?^END:VEVENT[ \t]*(?:\r?\n|\Z)", re.S | re.M)
+    _REPEAT_RE = re.compile(r"^(?:RRULE|RDATE|RECURRENCE-ID|DURATION)[;:]", re.M)
+    _START_RE = re.compile(r"^DTSTART[^:\r\n]*:(\d{8})", re.M)
+    _END_RE = re.compile(r"^DTEND[^:\r\n]*:(\d{8})", re.M)
+
+    def _drop_distant_events(self, text, start_dt, end_dt):
+        """Cut one-off events nowhere near the visible days out of the ICS text.
+
+        Calendar feeds carry years of history, and parsing it is slow on a Pi.
+        Anything repeating or unusual is kept for the real parser to judge.
+        """
+        # two spare days on each side cover any timezone difference
+        first = (start_dt - timedelta(days=2)).strftime("%Y%m%d")
+        last = (end_dt + timedelta(days=2)).strftime("%Y%m%d")
+
+        def keep_or_drop(match):
+            event = match.group(0)
+            start = self._START_RE.search(event)
+            if not start or self._REPEAT_RE.search(event):
+                return event
+            end = self._END_RE.search(event) or start
+            return "" if start.group(1) > last or end.group(1) < first else event
+
+        return self._EVENT_RE.sub(keep_or_drop, text)
 
     # (x, y, type) — type is "furniture" or "floor"
     _POSITIONS = [
@@ -375,15 +468,13 @@ class CustomCalendar(BasePlugin):
             sheet = Image.open(sheet_path).convert("RGBA")
             cols = sheet.width // 32
             rows = sheet.height // 32
+            pixels = np.asarray(sheet)
+            drawn = (pixels[..., 3] > 30) & (pixels[..., :3] < 230).any(axis=2)
             valid_by_row = {}
             for row in range(rows):
                 for col in range(cols):
-                    tile = sheet.crop((col*32, row*32, col*32+32, row*32+32))
-                    non_white = sum(
-                        1 for r, g, b, a in tile.getdata()
-                        if a > 30 and (r < 230 or g < 230 or b < 230)
-                    )
-                    if non_white > 30:
+                    tile = drawn[row*32:row*32+32, col*32:col*32+32]
+                    if tile.sum() > 30:
                         valid_by_row.setdefault(row, []).append(col)
             _sprite_cache[sheet_path] = (sheet, valid_by_row)
         return _sprite_cache[sheet_path]
@@ -423,19 +514,14 @@ class CustomCalendar(BasePlugin):
         return sprite
 
     def _remove_background(self, img, tolerance=40):
-        bg = img.getpixel((0, 0))[:3]
-        data = list(img.getdata())
-        img.putdata([
-            (r, g, b, 0)
-            if abs(r-bg[0]) <= tolerance and abs(g-bg[1]) <= tolerance and abs(b-bg[2]) <= tolerance
-            else (r, g, b, a)
-            for r, g, b, a in data
-        ])
-        return img
+        pixels = np.array(img)
+        distance = np.abs(pixels[..., :3].astype(int) - pixels[0, 0, :3])
+        pixels[(distance <= tolerance).all(axis=2), 3] = 0
+        return Image.fromarray(pixels)
 
     _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
 
-    def _get_album_image_b64(self, folder):
+    def _get_album_image(self, folder):
         images = sorted(
             f for f in os.listdir(folder)
             if os.path.splitext(f)[1].lower() in self._IMAGE_EXTS
@@ -453,12 +539,12 @@ class CustomCalendar(BasePlugin):
         index = index % len(images)
         with open(state_path, "w") as f:
             json.dump({"index": (index + 1) % len(images)}, f)
-        img = Image.open(os.path.join(folder, images[index])).convert("RGBA")
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+        with Image.open(os.path.join(folder, images[index])) as img:
+            # the panel is far smaller than a photo, so don't hold on to full size
+            img.thumbnail((1600, 1600))
+            return img.convert("RGBA")
 
-    def get_cat_sprite_b64(self, settings):
+    def get_cat_image(self, settings):
         asset_dir = os.path.join(os.path.dirname(__file__), "assets")
         cat_mode  = settings.get("catMode", "sprite")
         room_path = os.path.join(asset_dir, "cat_room.png")
@@ -468,7 +554,7 @@ class CustomCalendar(BasePlugin):
                 folder = settings.get("albumPath", "").strip()
                 if not folder or not os.path.isdir(folder):
                     return None
-                return self._get_album_image_b64(folder)
+                return self._get_album_image(folder)
             elif cat_mode == "room" and os.path.exists(room_path):
                 room = Image.open(room_path).convert("RGBA")
                 room = self._remove_background(room)
@@ -489,7 +575,7 @@ class CustomCalendar(BasePlugin):
                     room.paste(sprite_scaled, (x - cat_size // 2, y - cat_size), sprite_scaled)
                 render_w = 650
                 render_h = int(room.height * render_w / room.width)
-                result = room.resize((render_w, render_h), Image.LANCZOS)
+                return room.resize((render_w, render_h), Image.LANCZOS)
             else:
                 color = settings.get("catColor", "none")
                 if color == "none":
@@ -499,11 +585,7 @@ class CustomCalendar(BasePlugin):
                 if not os.path.exists(sheet_path):
                     return None
                 sprite = self._pick_sprite(sheet_path, state_path, "floor")
-                result = sprite.resize((64, 64), Image.NEAREST)
-
-            buf = io.BytesIO()
-            result.save(buf, format="PNG")
-            return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+                return sprite.resize((64, 64), Image.NEAREST)
         except Exception as e:
             logger.warning(f"Failed to load cat sprite: {e}")
             return None

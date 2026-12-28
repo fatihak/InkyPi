@@ -99,7 +99,7 @@
         {%- set h_pct      = [bot_pct - top_pct, 1.5] | max -%}
         {% if bot_pct > 0 and raw_top < 100 %}
         <div class="cc-event cc-timed-event {{ ev.width_class }}"
-             style="top:{{ top_pct | round(2) }}%;height:{{ h_pct | round(2) }}%;left:calc({{ ev.left_pct }}% + 2px);width:calc({{ ev.width_pct }}% - 4px);background:{{ ev.color }};color:{{ ev.text_color }};">
+             style="top:{{ top_pct | round(2) }}%;height:{{ h_pct | round(2) }}%;left:calc({{ ev.left_pct }}% + 2px);width:calc({{ ev.width_pct }}% - 4px);background:{{ ev.color }};color:{{ ev.text_color }};z-index:{{ loop.index }};">
           <div class="cc-event-title">{{ ev.title }}</div>
           <div class="cc-event-time">{{ ev.start_label }}</div>
         </div>
