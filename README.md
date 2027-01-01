@@ -143,6 +143,24 @@ and loads the backup; if no valid backup exists, it logs an error and loads the
 installation defaults. The original corrupt file is preserved beside the config
 as `device.json.corrupt-*` for inspection.
 
+## Playlist and Immich timing
+
+In **Settings**, set **Playlist Item Duration** to control how long each item
+is displayed before the playlist advances. This is a global setting.
+
+To change photos while an Immich playlist item is on screen, edit that Image
+Album item and set **Automatic photo change (minutes)**, for example to 15.
+Leave it blank to disable automatic photo changes. The item's separate
+**Refresh Settings** still determine when its cached image is regenerated
+upon selection; they do not control the automatic photo interval.
+
+Photo changes and A/B/C album navigation restart the photo timer without
+postponing playlist rotation. Selecting another item with D or **Display Now**
+restarts the playlist timer. When both deadlines coincide, the playlist advances
+first; if it remains on the same album, one new photo is displayed. Timer
+timestamps survive service restarts. Failed scheduled updates are logged and
+retried after one minute.
+
 ## Update
 To update your InkyPi with the latest code changes, follow these steps:
 1. Navigate to the project directory:

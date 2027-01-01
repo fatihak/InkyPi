@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify, current_app, render_template
-from utils.time_utils import calculate_seconds
+from utils.time_utils import calculate_seconds, parse_photo_interval_minutes
 import json
 from datetime import datetime, timedelta
 import os
@@ -20,6 +20,11 @@ def add_plugin():
         plugin_settings = parse_form(request.form)
         refresh_settings = json.loads(plugin_settings.pop("refresh_settings"))
         plugin_id = plugin_settings.pop("plugin_id")
+        if plugin_id == "image_album":
+            try:
+                parse_photo_interval_minutes(plugin_settings.get("photoIntervalMinutes"))
+            except ValueError as error:
+                return jsonify({"error": str(error)}), 400
 
         playlist = refresh_settings.get('playlist')
         instance_name = refresh_settings.get('instance_name')

@@ -17,7 +17,8 @@ class RefreshInfo:
         plugin_instance (str): Plugin instance name if refresh_type is 'Playlist'.
     """
 
-    def __init__(self, refresh_type, plugin_id, refresh_time, image_hash, playlist=None, plugin_instance=None):
+    def __init__(self, refresh_type, plugin_id, refresh_time, image_hash, playlist=None, plugin_instance=None,
+                 rotation_time=None, photo_refresh_time=None):
         """Initialize RefreshInfo instance."""
         self.refresh_time = refresh_time
         self.image_hash = image_hash
@@ -25,6 +26,8 @@ class RefreshInfo:
         self.plugin_id = plugin_id
         self.playlist = playlist
         self.plugin_instance = plugin_instance
+        self.rotation_time = rotation_time
+        self.photo_refresh_time = photo_refresh_time
 
     def get_refresh_datetime(self):
         """Returns the refresh time as a datetime object or None if not set."""
@@ -44,6 +47,10 @@ class RefreshInfo:
             refresh_dict["playlist"] = self.playlist
         if self.plugin_instance:
             refresh_dict["plugin_instance"] = self.plugin_instance
+        if self.rotation_time:
+            refresh_dict["rotation_time"] = self.rotation_time
+        if self.photo_refresh_time:
+            refresh_dict["photo_refresh_time"] = self.photo_refresh_time
         return refresh_dict
 
     @classmethod
@@ -54,7 +61,9 @@ class RefreshInfo:
             refresh_type=data.get("refresh_type"),
             plugin_id=data.get("plugin_id"),
             playlist=data.get("playlist"),
-            plugin_instance=data.get("plugin_instance")
+            plugin_instance=data.get("plugin_instance"),
+            rotation_time=data.get("rotation_time"),
+            photo_refresh_time=data.get("photo_refresh_time")
         )
 
 class PlaylistManager:

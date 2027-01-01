@@ -5,9 +5,10 @@ import logging
 import tempfile
 import psutil
 import pytz
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from plugins.plugin_registry import get_plugin_instance
 from utils.image_utils import compute_image_hash
+from utils.time_utils import parse_photo_interval_minutes
 from model import RefreshInfo, PlaylistManager
 from PIL import Image
 
@@ -38,6 +39,9 @@ class RefreshTask:
         self.refresh_event = threading.Event()
         self.refresh_event.set()
         self.refresh_result = {}
+        self.schedule_start = None
+        self.retry_after = {"rotation": None, "photo": None}
+        self.invalid_photo_intervals = set()
 
     def start(self):
         """Starts the background thread for refreshing the display."""
@@ -61,48 +65,33 @@ class RefreshTask:
             self.thread.join()
 
     def _run(self):
-        """Background task that manages the periodic refresh of the display.
-
-        This function runs in a loop, sleeping for a configured duration (`plugin_cycle_interval_seconds`) or until
-        manually triggered via `manual_update()`. Determines the next plugin to refresh based on active playlists and
-        updates the display accordingly.
-
-        Workflow:
-        1. Waits for the configured sleep duration or until notified of a manual update.
-        2. Checks if a manual update has been requested:
-        - If so, refreshes the specified plugin immediately.
-        3. Otherwise, determines the next plugin to refresh based on the active playlist and generates an image.
-        4. Compares the image hash with the last displayed image hash.
-        - If the image has changed, updates the display.
-        - If the image is the same, skips the refresh.
-        5. Updates the refresh metadata in the device configuration.
-        6. Repeats the process until `stop()` is called.
-
-        Handles any exceptions that occur during the refresh process and ensures the refresh event is set 
-        to indicate completion.
-
-        Exceptions:
-        - Captures and logs any unexpected errors during execution to prevent the thread from exiting.
-        """
+        """Run manual requests and the independent playlist and photo schedules."""
         while True:
             manual_request = None
+            scheduled_kind = None
+            processing_button = False
             try:
                 with self.condition:
-                    sleep_time = self.device_config.get_config("plugin_cycle_interval_seconds", default=60*60)
+                    while self.running:
+                        playlist_manager = self.device_config.get_playlist_manager()
+                        latest_refresh = self.device_config.get_refresh_info()
+                        current_dt = self._get_current_datetime()
+                        if self.schedule_start is None:
+                            self.schedule_start = current_dt
+                        if self.manual_update_request or self.button_request:
+                            break
+                        deadlines = self._deadlines(playlist_manager, latest_refresh, current_dt)
+                        scheduled_kind = min(deadlines, key=deadlines.get)
+                        wait_seconds = (deadlines[scheduled_kind] - current_dt).total_seconds()
+                        if wait_seconds <= 0:
+                            break
+                        scheduled_kind = None
+                        self.condition.wait(timeout=wait_seconds)
 
-                    # Wait for sleep_time or until notified
-                    if not self.manual_update_request and not self.button_request and self.running:
-                        self.condition.wait(timeout=sleep_time)
-                    self.refresh_result = {}
-                    self.refresh_event.clear()
-
-                    # Exit if `stop()` is called
                     if not self.running:
                         break
-
-                    playlist_manager = self.device_config.get_playlist_manager()
-                    latest_refresh = self.device_config.get_refresh_info()
-                    current_dt = self._get_current_datetime()
+                    self.refresh_result = {}
+                    self.refresh_event.clear()
 
                     refresh_action = None
                     if self.manual_update_request:
@@ -113,21 +102,34 @@ class RefreshTask:
                         self.manual_update_request = None
                         self.condition.notify_all()
                     elif self.button_request:
+                        processing_button = True
                         button_action = self.button_request
                         self.button_request = None
                         refresh_action = self._button_refresh(button_action, playlist_manager, latest_refresh, current_dt)
-                    else:
-
+                    elif scheduled_kind == "rotation":
                         if self.device_config.get_config("log_system_stats"):
                             self.log_system_stats()
-
-                        # handle refresh based on playlists
                         logger.info(f"Running interval refresh check. | current_time: {current_dt.strftime('%Y-%m-%d %H:%M:%S')}")
                         playlist, plugin_instance = self._determine_next_plugin(playlist_manager, latest_refresh, current_dt)
                         if plugin_instance:
+                            photo_due = (deadlines.get("photo") is not None and
+                                         deadlines["photo"] <= current_dt and
+                                         playlist.name == latest_refresh.playlist and
+                                         plugin_instance.plugin_id == latest_refresh.plugin_id and
+                                         plugin_instance.name == latest_refresh.plugin_instance)
                             refresh_action = PlaylistRefresh(
-                                playlist, plugin_instance, playlist_index=playlist.plugins.index(plugin_instance)
+                                playlist, plugin_instance, force=photo_due,
+                                photo_direction="new" if photo_due else None,
+                                photo_current_hash=latest_refresh.image_hash if photo_due else None,
+                                playlist_index=playlist.plugins.index(plugin_instance)
                             )
+                        else:
+                            self.retry_after["rotation"] = current_dt + timedelta(seconds=60)
+                    elif scheduled_kind == "photo":
+                        playlist = playlist_manager.get_playlist(latest_refresh.playlist)
+                        instance = playlist.find_plugin(latest_refresh.plugin_id, latest_refresh.plugin_instance)
+                        refresh_action = PlaylistRefresh(playlist, instance, force=True, photo_direction="new",
+                                                         photo_current_hash=latest_refresh.image_hash)
 
                     if refresh_action:
                         plugin_config = self.device_config.get_plugin(refresh_action.get_plugin_id())
@@ -162,19 +164,85 @@ class RefreshTask:
                         finally:
                             snapshot = None
 
-                        # update latest refresh data in the device config
+                        completed_dt = self._get_current_datetime()
+                        is_redisplay = isinstance(refresh_action, RedisplayRefresh)
+                        changes_item = (manual_request is not None or
+                                        isinstance(refresh_action, PlaylistRefresh) and
+                                        (refresh_action.playlist_index is not None or not refresh_action.photo_direction) or
+                                        is_redisplay)
+                        same_cached_item = (
+                            isinstance(refresh_action, PlaylistRefresh) and
+                            refresh_action.plugin_instance.plugin_id == "image_album" and
+                            refresh_action.playlist.name == latest_refresh.playlist and
+                            refresh_action.plugin_instance.plugin_id == latest_refresh.plugin_id and
+                            refresh_action.plugin_instance.name == latest_refresh.plugin_instance and
+                            not refresh_action.photo_generated
+                        )
+                        refresh_info["rotation_time"] = (
+                            completed_dt.isoformat() if changes_item else
+                            latest_refresh.rotation_time or latest_refresh.refresh_time or self.schedule_start.isoformat()
+                        )
+                        refresh_info["photo_refresh_time"] = (
+                            latest_refresh.photo_refresh_time or latest_refresh.refresh_time or completed_dt.isoformat()
+                            if is_redisplay or same_cached_item else completed_dt.isoformat()
+                        )
                         self.device_config.refresh_info = RefreshInfo(**refresh_info)
                         self.device_config.write_config()
+                        self.retry_after["photo"] = None
+                        if changes_item:
+                            self.retry_after["rotation"] = None
 
             except Exception as e:
                 logger.exception('Exception during refresh')
                 self.refresh_result["exception"] = e  # Capture exception
+                if scheduled_kind:
+                    self.retry_after[scheduled_kind] = self._get_current_datetime() + timedelta(seconds=60)
                 if manual_request is not None:
                     manual_request.exception = e
+                if scheduled_kind is None and manual_request is None and not processing_button and self.running:
+                    with self.condition:
+                        if self.running and not self.manual_update_request and not self.button_request:
+                            self.condition.wait(timeout=60)
             finally:
                 if manual_request is not None:
                     manual_request.done.set()
                 self.refresh_event.set()
+
+    def _deadlines(self, manager, latest, current_dt):
+        rotation_start = datetime.fromisoformat(latest.rotation_time or latest.refresh_time) if (
+            latest.rotation_time or latest.refresh_time
+        ) else self.schedule_start
+        interval = self.device_config.get_config("plugin_cycle_interval_seconds", default=3600)
+        rotation = rotation_start + timedelta(seconds=interval)
+        if self.retry_after["rotation"]:
+            rotation = max(rotation, self.retry_after["rotation"])
+        deadlines = {"rotation": rotation}
+
+        playlist = manager.get_playlist(latest.playlist) if latest.playlist else None
+        instance = playlist.find_plugin(latest.plugin_id, latest.plugin_instance) if playlist else None
+        active = manager.determine_active_playlist(current_dt)
+        if not (instance and active is playlist and instance.plugin_id == "image_album" and
+                instance.settings.get("albumProvider") == "Immich"):
+            return deadlines
+        value = instance.settings.get("photoIntervalMinutes")
+        try:
+            minutes = parse_photo_interval_minutes(value)
+        except ValueError:
+            key = (playlist.name, instance.name, str(value))
+            if key not in self.invalid_photo_intervals:
+                logger.error("Invalid photo interval for album %s: %r; automatic photo changes disabled", instance.name, value)
+                self.invalid_photo_intervals.add(key)
+            return deadlines
+        if minutes is None:
+            return deadlines
+        photo_start = datetime.fromisoformat(latest.photo_refresh_time or latest.refresh_time) if (
+            latest.photo_refresh_time or latest.refresh_time
+        ) else self.schedule_start
+        photo = photo_start + timedelta(minutes=minutes)
+        if self.retry_after["photo"]:
+            photo = max(photo, self.retry_after["photo"])
+        deadlines["photo"] = photo
+        return deadlines
 
     def manual_update(self, refresh_action):
         """Manually triggers an update for the specified plugin id and plugin settings by notifying the background process."""
@@ -193,11 +261,11 @@ class RefreshTask:
 
     def request_button_action(self, action):
         """Queue one button action without waiting for an active refresh."""
-        if not self.condition.acquire(blocking=False):
+        if not self.refresh_event.is_set() or not self.condition.acquire(timeout=0.1):
             logger.info("Dropping button action %s while refresh is busy", action)
             return False
         try:
-            if not self.running or self.manual_update_request or self.button_request:
+            if not self.running or not self.refresh_event.is_set() or self.manual_update_request or self.button_request:
                 logger.info("Dropping button action %s while refresh is unavailable", action)
                 return False
             self.button_request = action
@@ -266,15 +334,6 @@ class RefreshTask:
         playlist_manager.active_playlist = playlist.name
         if not playlist.plugins:
             logger.info(f"Active playlist '{playlist.name}' has no plugins.")
-            return None, None
-
-        latest_refresh_dt = latest_refresh_info.get_refresh_datetime()
-        plugin_cycle_interval = self.device_config.get_config("plugin_cycle_interval_seconds", default=3600)
-        should_refresh = PlaylistManager.should_refresh(latest_refresh_dt, plugin_cycle_interval, current_dt)
-
-        if not should_refresh:
-            latest_refresh_str = latest_refresh_dt.strftime('%Y-%m-%d %H:%M:%S') if latest_refresh_dt else "None"
-            logger.info(f"Not time to update display. | latest_update: {latest_refresh_str} | plugin_cycle_interval: {plugin_cycle_interval}")
             return None, None
 
         index = 0 if playlist.current_plugin_index is None else (playlist.current_plugin_index + 1) % len(playlist.plugins)

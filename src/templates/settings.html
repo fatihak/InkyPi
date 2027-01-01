@@ -54,7 +54,7 @@
                 let intervalInHours = Math.floor(pluginCycleIntervalSeconds / 3600);
 
                 // Determine which unit to use (minute or hour) based on the interval
-                if (intervalInHours > 0) {
+                if (intervalInHours > 0 && pluginCycleIntervalSeconds % 3600 === 0) {
                     intervalInput.value = intervalInHours;
                     unitSelect.value = "hour";
                 } else {
@@ -177,8 +177,8 @@
                 </div>
                 <div class="form-group">
                     <div class="form-group">
-                        <label for="interval">Plugin Cycle Interval:</label>
-                        <span title="Determines how often the display switches to a new plugin.">ⓘ</span>
+                        <label for="interval">Playlist Item Duration:</label>
+                        <span title="How long each playlist item is displayed before switching to the next item.">ⓘ</span>
                         <span>Every</span>
                         <input type="number" id="interval" name="interval" class="form-input" required min="1">
                         <select id="unit" name="unit" class="form-input" required>

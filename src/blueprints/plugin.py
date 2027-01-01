@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify, current_app, render_template, send_from_directory
 from plugins.plugin_registry import get_plugin_instance
 from utils.app_utils import resolve_path, handle_request_files, parse_form
+from utils.time_utils import parse_photo_interval_minutes
 from refresh_task import ManualRefresh, PlaylistRefresh
 import json
 import os
@@ -166,6 +167,11 @@ def update_plugin_instance(instance_name):
             raise RuntimeError("Instance name is required")
 
         plugin_id = form_data.pop("plugin_id")
+        if plugin_id == "image_album" and "photoIntervalMinutes" in form_data:
+            try:
+                parse_photo_interval_minutes(form_data["photoIntervalMinutes"])
+            except ValueError as error:
+                return jsonify({"error": str(error)}), 400
         plugin_instance = playlist_manager.find_plugin(plugin_id, instance_name)
         if not plugin_instance:
             return jsonify({"error": f"Plugin instance: {instance_name} does not exist"}), 500
@@ -196,6 +202,7 @@ def update_plugin_instance(instance_name):
             plugin_instance.settings = plugin_settings
 
         device_config.write_config()
+        current_app.config['REFRESH_TASK'].signal_config_change()
     except Exception as e:
         return jsonify({"error": f"An error occurred: {str(e)}"}), 500
     return jsonify({"success": True, "message": f"Updated plugin instance {instance_name}."})
@@ -220,7 +227,9 @@ def display_plugin_instance():
         if not plugin_instance:
             return jsonify({"success": False, "message": f"Plugin instance '{plugin_instance_name}' not found"}), 400
 
-        refresh_task.manual_update(PlaylistRefresh(playlist, plugin_instance, force=True))
+        refresh_task.manual_update(PlaylistRefresh(
+            playlist, plugin_instance, force=True, playlist_index=playlist.plugins.index(plugin_instance)
+        ))
     except Exception as e:
         return jsonify({"error": f"An error occurred: {str(e)}"}), 500
 
@@ -236,6 +245,11 @@ def update_now():
         plugin_settings = parse_form(request.form)
         plugin_settings.update(handle_request_files(request.files))
         plugin_id = plugin_settings.pop("plugin_id")
+        if plugin_id == "image_album":
+            try:
+                parse_photo_interval_minutes(plugin_settings.get("photoIntervalMinutes"))
+            except ValueError as error:
+                return jsonify({"error": str(error)}), 400
 
         # Check if refresh task is running
         if refresh_task.running:

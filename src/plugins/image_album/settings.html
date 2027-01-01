@@ -6,6 +6,13 @@
 </div>
 
 <div class="form-group">
+    <label for="photoIntervalMinutes" class="form-label">Automatic photo change (minutes):</label>
+    <input type="number" id="photoIntervalMinutes" name="photoIntervalMinutes" class="form-input"
+           min="1" max="525600" step="1" placeholder="Off">
+    <span>Leave blank to turn off. Applies while this album is displayed in a playlist.</span>
+</div>
+
+<div class="form-group">
     <label for="url" class="form-label">Base URL:</label>
     <input type="text" id="url" name="url" placeholder="Type something..." required class="form-input">
      <label for="album" class="form-label">Album Name:</label>
@@ -51,6 +58,7 @@
         if (loadPluginSettings) {
             document.getElementById('url').value = pluginSettings.url;
             document.getElementById('album').value = pluginSettings.album;
+            document.getElementById('photoIntervalMinutes').value = pluginSettings.photoIntervalMinutes || '';
             document.getElementById('padImage').checked = pluginSettings.padImage == 'false';
             document.getElementById('randomize').checked = pluginSettings.randomize;
             document.getElementById('backgroundColor').value = pluginSettings.backgroundColor;
