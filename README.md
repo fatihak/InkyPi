@@ -93,15 +93,15 @@ For more details, including instructions on how to image your microSD with Raspb
 
 ## Physical buttons
 
-Hardware buttons are enabled by default. Check on **each** Pi that the
-InkyPi virtualenv can import both `gpiozero` and `lgpio`:
+Hardware buttons are enabled by default. `install.sh` and `update.sh` install the
+`python3-gpiozero` and `python3-lgpio` system packages and give the InkyPi
+virtualenv access to system packages. To check that both can be imported:
 
 ```bash
 /usr/local/inkypi/venv_inkypi/bin/python -c "import gpiozero, lgpio; print(gpiozero.__file__, lgpio.__file__)"
 ```
 
-These packages are not added to the installer: confirm an ARM- and Python-compatible
-installation on each device first. The listener explicitly uses gpiozero's lgpio
+The listener explicitly uses gpiozero's lgpio
 factory. Missing dependencies, GPIO permissions, or invalid configuration are logged
 and disable the buttons without stopping the web server.
 

@@ -10,5 +10,7 @@ libfreetype6-dev
 fonts-noto-color-emoji
 swig
 liblgpio-dev
+python3-gpiozero
+python3-lgpio
 libheif-dev
 jq

@@ -101,6 +101,9 @@ if [ ! -d "$VENV_PATH" ]; then
   exit 1
 fi
 
+# Give existing environments access to the system gpiozero and lgpio (hardware buttons)
+sed -i 's/^include-system-site-packages = false/include-system-site-packages = true/' "$VENV_PATH/pyvenv.cfg"
+
 # Activate the virtual environment
 source "$VENV_PATH/bin/activate"
 
