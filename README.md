@@ -93,7 +93,7 @@ For more details, including instructions on how to image your microSD with Raspb
 
 ## Physical buttons
 
-Hardware buttons are opt-in. Before enabling them, check on **each** Pi that the
+Hardware buttons are enabled by default. Check on **each** Pi that the
 InkyPi virtualenv can import both `gpiozero` and `lgpio`:
 
 ```bash
@@ -105,9 +105,9 @@ installation on each device first. The listener explicitly uses gpiozero's lgpio
 factory. Missing dependencies, GPIO permissions, or invalid configuration are logged
 and disable the buttons without stopping the web server.
 
-Add a `buttons` object to the device's `src/config/device.json` and restart
-`inkypi.service`. The following shows the defaults; pin numbers are BCM GPIOs,
-using pull-ups and active-low switches:
+To customize the defaults, add a `buttons` object to the device's
+`src/config/device.json` and restart `inkypi.service`. The following shows the
+defaults; pin numbers are BCM GPIOs, using pull-ups and active-low switches:
 
 ```json
 "buttons": {
@@ -116,6 +116,9 @@ using pull-ups and active-low switches:
     "actions": {"A": "new_photo", "B": "previous", "C": "next", "D": "next_plugin"}
 }
 ```
+
+On devices without these buttons, or where the default pins are used for other
+hardware, set `"buttons": {"enabled": false}` and restart the service.
 
 For a displayed Immich playlist item, A fetches another random photo, B goes back
 through this session's photo history, and C goes forward or fetches a new photo.

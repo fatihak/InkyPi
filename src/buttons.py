@@ -18,7 +18,7 @@ class ButtonHandler:
         if not isinstance(self.config, dict):
             logger.error("Button configuration must be an object; buttons disabled")
             return
-        enabled = self.config.get("enabled", False)
+        enabled = self.config.get("enabled", True)
         if not isinstance(enabled, bool):
             logger.error("Button enabled setting must be a boolean; buttons disabled")
             return
