@@ -91,6 +91,55 @@ Note:
 
 For more details, including instructions on how to image your microSD with Raspberry Pi OS, refer to [installation.md](./docs/installation.md). You can also checkout [this YouTube tutorial](https://youtu.be/L5PvQj1vfC4).
 
+## Physical buttons
+
+Hardware buttons are opt-in. Before enabling them, check on **each** Pi that the
+InkyPi virtualenv can import both `gpiozero` and `lgpio`:
+
+```bash
+/usr/local/inkypi/venv_inkypi/bin/python -c "import gpiozero, lgpio; print(gpiozero.__file__, lgpio.__file__)"
+```
+
+These packages are not added to the installer: confirm an ARM- and Python-compatible
+installation on each device first. The listener explicitly uses gpiozero's lgpio
+factory. Missing dependencies, GPIO permissions, or invalid configuration are logged
+and disable the buttons without stopping the web server.
+
+Add a `buttons` object to the device's `src/config/device.json` and restart
+`inkypi.service`. The following shows the defaults; pin numbers are BCM GPIOs,
+using pull-ups and active-low switches:
+
+```json
+"buttons": {
+    "enabled": true,
+    "pins": {"A": 5, "B": 6, "C": 16, "D": 24},
+    "actions": {"A": "new_photo", "B": "previous", "C": "next", "D": "next_plugin"}
+}
+```
+
+For a displayed Immich playlist item, A fetches another random photo, B goes back
+through this session's photo history, and C goes forward or fetches a new photo.
+History stores at most 50 photos for each of the four most recently used albums.
+It is not persisted across restarts, but the currently displayed image is retained
+when navigation begins, so it remains accessible after fetching the first new photo.
+This snapshot is limited to 4 MiB per album; an unreadable or larger image cannot
+be retained and is logged. For other playlist items, B and C navigate playlist
+items; D always advances the playlist.
+A regenerates the currently displayed playlist item. When there is no displayed
+playlist item, navigation uses the active playlist if available; A requires a
+displayed playlist item.
+
+Pins and actions can be overridden individually. Other supported actions are
+`force_display` (redisplay the current image even if unchanged) and `none`.
+Only short presses are supported. Presses received while a refresh is pending or
+in progress are dropped. Scheduled refreshes continue to skip unchanged images.
+
+Configuration writes are atomic and retain the prior valid version as
+`src/config/device.json.bak`. If the main file is corrupt, InkyPi logs an error
+and loads the backup; if no valid backup exists, it logs an error and loads the
+installation defaults. The original corrupt file is preserved beside the config
+as `device.json.corrupt-*` for inspection.
+
 ## Update
 To update your InkyPi with the latest code changes, follow these steps:
 1. Navigate to the project directory:

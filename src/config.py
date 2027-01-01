@@ -1,6 +1,9 @@
 import os
 import json
 import logging
+import shutil
+import tempfile
+import threading
 from dotenv import load_dotenv
 from model import PlaylistManager, RefreshInfo
 
@@ -20,6 +23,7 @@ class Config:
     plugin_image_dir = os.path.join(BASE_DIR, "static", "images", "plugins")
 
     def __init__(self):
+        self._write_lock = threading.RLock()
         self.config = self.read_config()
         self.plugins_list = self.read_plugins_list()
         self.playlist_manager = self.load_playlist_manager()
@@ -28,12 +32,47 @@ class Config:
     def read_config(self):
         """Reads the device config JSON file and returns it as a dictionary."""
         logger.debug(f"Reading device config from {self.config_file}")
-        with open(self.config_file) as f:
-            config = json.load(f)
+        try:
+            with open(self.config_file) as f:
+                config = json.load(f)
+            if not isinstance(config, dict):
+                raise ValueError("Device configuration must be a JSON object")
+        except (json.JSONDecodeError, ValueError) as error:
+            logger.error("Invalid device configuration %s: %s", self.config_file, error)
+            self._preserve_invalid_config()
+            backup = self.config_file + ".bak"
+            try:
+                with open(backup) as f:
+                    config = json.load(f)
+                if not isinstance(config, dict):
+                    raise ValueError("Backup must be a JSON object")
+                logger.warning("Using device configuration backup %s", backup)
+            except (OSError, json.JSONDecodeError, ValueError) as backup_error:
+                defaults = os.path.join(os.path.realpath(self.BASE_DIR), "..", "install", "config_base", "device.json")
+                logger.error("Cannot use configuration backup %s: %s; loading defaults from %s",
+                             backup, backup_error, defaults)
+                with open(defaults) as f:
+                    config = json.load(f)
 
         logger.debug("Loaded config:\n%s", json.dumps(config, indent=3))
 
         return config
+
+    def _preserve_invalid_config(self):
+        directory = os.path.dirname(os.path.abspath(self.config_file))
+        with open(self.config_file, "rb") as source:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=directory,
+                prefix=os.path.basename(self.config_file) + ".corrupt-", delete=False
+            ) as saved:
+                try:
+                    shutil.copyfileobj(source, saved)
+                    saved.flush()
+                    os.fsync(saved.fileno())
+                except Exception:
+                    os.unlink(saved.name)
+                    raise
+        logger.error("Preserved invalid device configuration at %s", saved.name)
 
     def read_plugins_list(self):
         """Reads the plugin-info.json config JSON from each plugin folder. Excludes the base plugin."""
@@ -55,10 +94,33 @@ class Config:
     def write_config(self):
         """Updates the cached config from the model objects and writes to the config file."""
         logger.debug(f"Writing device config to {self.config_file}")
-        self.update_value("playlist_config", self.playlist_manager.to_dict())
-        self.update_value("refresh_info", self.refresh_info.to_dict())
-        with open(self.config_file, 'w') as outfile:
-            json.dump(self.config, outfile, indent=4)
+        with self._write_lock:
+            self.update_value("playlist_config", self.playlist_manager.to_dict())
+            self.update_value("refresh_info", self.refresh_info.to_dict())
+            try:
+                with open(self.config_file) as existing:
+                    previous = json.load(existing)
+                if isinstance(previous, dict):
+                    self._atomic_write(self.config_file + ".bak", previous)
+            except (FileNotFoundError, json.JSONDecodeError):
+                logger.warning("No valid existing configuration to back up")
+            self._atomic_write(self.config_file, self.config)
+
+    def _atomic_write(self, path, data):
+        directory = os.path.dirname(os.path.abspath(path))
+        temp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as outfile:
+                temp_path = outfile.name
+                if os.path.exists(path):
+                    os.fchmod(outfile.fileno(), os.stat(path).st_mode & 0o777)
+                json.dump(data, outfile, indent=4)
+                outfile.flush()
+                os.fsync(outfile.fileno())
+            os.replace(temp_path, path)
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.unlink(temp_path)
 
     def get_config(self, key=None, default={}):
         """Gets the value of a specific configuration key or returns the entire config if none provided."""

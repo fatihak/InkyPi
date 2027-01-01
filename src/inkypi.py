@@ -19,12 +19,14 @@ import json
 import logging
 import threading
 import argparse
+import signal
 from utils.app_utils import generate_startup_image
 from flask import Flask, request, send_from_directory
 from werkzeug.serving import is_running_from_reloader
 from config import Config
 from display.display_manager import DisplayManager
 from refresh_task import RefreshTask
+from buttons import ButtonHandler
 from blueprints.main import main_bp
 from blueprints.settings import settings_bp
 from blueprints.plugin import plugin_bp
@@ -86,17 +88,24 @@ register_heif_opener()
 
 if __name__ == '__main__':
 
-    # start the background refresh task
-    refresh_task.start()
+    button_handler = ButtonHandler(device_config.get_config("buttons", default={}), refresh_task)
 
-    # display default inkypi image on startup
-    if device_config.get_config("startup") is True:
-        logger.info("Startup flag is set, displaying startup image")
-        img = generate_startup_image(device_config.get_resolution())
-        display_manager.display_image(img)
-        device_config.update_value("startup", False, write=True)
+    def stop_on_sigterm(signum, frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop_on_sigterm)
 
     try:
+        # Display the startup image before starting any background refresh.
+        if device_config.get_config("startup") is True:
+            logger.info("Startup flag is set, displaying startup image")
+            img = generate_startup_image(device_config.get_resolution())
+            display_manager.display_image(img)
+            device_config.update_value("startup", False, write=True)
+
+        refresh_task.start()
+        button_handler.start()
+
         # Run the Flask app
         app.secret_key = str(random.randint(100000,999999))
 
@@ -114,4 +123,5 @@ if __name__ == '__main__':
 
         serve(app, host="0.0.0.0", port=PORT, threads=1)
     finally:
+        button_handler.stop()
         refresh_task.stop()

@@ -70,9 +70,7 @@ class DisplayManager:
         if not hasattr(self, "display"):
             raise ValueError("No valid display instance initialized.")
         
-        # Save the image
-        logger.info(f"Saving image to {self.device_config.current_image_file}")
-        image.save(self.device_config.current_image_file)
+        original_image = image
 
         # Resize and adjust orientation
         image = change_orientation(image, self.device_config.get_config("orientation"))
@@ -82,3 +80,6 @@ class DisplayManager:
 
         # Pass to the concrete instance to render to the device.
         self.display.display_image(image, image_settings)
+
+        logger.info(f"Saving image to {self.device_config.current_image_file}")
+        original_image.save(self.device_config.current_image_file)

@@ -129,6 +129,11 @@ celerybeat.pid
 
 # Environments
 .env
+/src/config/device.json
+/src/config/device.json.bak
+/src/config/device.json.corrupt-*
+/src/config/device_dev.json.bak
+/src/config/device_dev.json.corrupt-*
 .venv
 env/
 venv/
